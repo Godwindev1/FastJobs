@@ -18,34 +18,37 @@ internal class MySqlLockProvider  : LockProvider
     {
         MySqlConnection dbConnection = (MySqlConnection)await dbConnectionFactory.CreateConnectionAsync(cancellationToken);
 
-        if(dbConnection.State != ConnectionState.Open)
+        try
         {
-            await dbConnection.OpenAsync(cancellationToken);
+            await using var cmd = dbConnection.CreateCommand();
+
+            cmd.CommandText = "SELECT GET_LOCK(@resource, @timeout)";
+            cmd.Parameters.AddWithValue("@resource", LockResourceName);
+            cmd.Parameters.AddWithValue("@timeout", (int)Timeout.TotalSeconds);
+
+            var scalarResult = await cmd.ExecuteScalarAsync(cancellationToken);
+            int result = 0;
+
+            if (scalarResult == DBNull.Value || scalarResult == null)
+            {
+                result = 0; // treat as "lock not acquired"
+            }
+            else
+            {
+                result = Convert.ToInt32(scalarResult);
+            }
+
+            if (result == 1)
+            {
+                return new MySqlSessionDBLock(dbConnection, LockResourceName, Timeout);
+            }
+        }
+        catch
+        {
+            await dbConnection.DisposeAsync();
+            throw;
         }
 
-        using var cmd = dbConnection.CreateCommand();
-
-        cmd.CommandText = "SELECT GET_LOCK(@resource, @timeout)";
-        cmd.Parameters.AddWithValue("@resource", LockResourceName);
-        cmd.Parameters.AddWithValue("@timeout", (int)Timeout.TotalSeconds);
-
-        var scalarResult = await cmd.ExecuteScalarAsync(cancellationToken);
-        int result = 0;
-
-        if (scalarResult == DBNull.Value || scalarResult == null)
-        {
-            result = 0; // treat as "lock not acquired"
-        }
-        else
-        {
-            result = Convert.ToInt32(scalarResult);
-        }
-
-        if(result == 1)
-        {
-            return new MySqlSessionDBLock(dbConnection, LockResourceName, Timeout);
-        }
-        
         await dbConnection.DisposeAsync();
         return null;
     }
