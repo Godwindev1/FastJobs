@@ -4,7 +4,7 @@ using System.Data.Common;
 namespace FastJobs.Persistence;
 
 //[EditorBrowsable(EditorBrowsableState.Never)] //To stop End users from Seeing this 
-public abstract class SessionDatabaseLock : IDisposable
+public abstract class SessionDatabaseLock : IDisposable, IAsyncDisposable
 {
     protected readonly DbConnection _connection;
     protected readonly string _LockResourceName;
@@ -26,7 +26,22 @@ public abstract class SessionDatabaseLock : IDisposable
         _disposed = true;
 
         _connection.Dispose();
-        
+    }
+
+    public virtual async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        try
+        {
+            if (!_lockReleased)
+                await ReleaseLockAsync();
+        }
+        finally
+        {
+            await _connection.DisposeAsync();
+        }
     }
 
     public string GetResoureName()

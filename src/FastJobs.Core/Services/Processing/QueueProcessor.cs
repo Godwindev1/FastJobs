@@ -107,8 +107,7 @@ internal class QueueProcessor
             {
                 try
                 {
-                    await CurrentWorkerHeldLock.ReleaseLockAsync();
-                    CurrentWorkerHeldLock.Dispose();
+                    await CurrentWorkerHeldLock.DisposeAsync();
                 }
                 catch (Exception ReleaseEx)
                 {
@@ -138,8 +137,7 @@ internal class QueueProcessor
         }
         finally
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
                         
     }
@@ -161,8 +159,7 @@ internal class QueueProcessor
         }
         finally
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
     }
 
@@ -185,8 +182,7 @@ internal class QueueProcessor
         }
         finally
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
             
     }
@@ -200,8 +196,6 @@ internal class QueueProcessor
             
             if (Job == null)
             {
-                await QueueLock.ReleaseLockAsync();
-                QueueLock.Dispose();
                 return;
             }
 
@@ -233,16 +227,10 @@ internal class QueueProcessor
                 processingServer: Scope.Resolve<ProcessingServer>()
             ); 
 
-             await QueueLock.ReleaseLockAsync();
-             QueueLock.Dispose();
-            
-
-            
         }
         finally 
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
 
        
