@@ -28,7 +28,8 @@ public partial class Worker
             Scopemanager.Resolve<IQueueRepository>(),
             Scopemanager.Resolve<IJobRepository>(),
             Scopemanager.Resolve<IStateHistoryRepository>(),
-            Scopemanager.Resolve<LockProvider>()
+            Scopemanager.Resolve<LockProvider>(), 
+            Scopemanager.Resolve<ILogger<QueueProcessor>>()
         );
 
         _workerId = workerId;
@@ -99,14 +100,18 @@ public partial class Worker
                         continue;
                     }
                         
-
-                    var ResolvedJob = JobResolver.ResolveJob(job, Scope);
-
-                    if (ResolvedJob == null)
+                    IBackGroundJob ResolvedJob;
+                    try {
+                        ResolvedJob = JobResolver.ResolveJob(job, Scope);
+                    }
+                    catch (Exception Ex)
                     {
-                        await Task.Delay(500, _shutdownToken);
+                        _logger.LogError(Ex, "Job #{JobID} of type {TypeName} could not be resolved. Marking job as failed.", job.Id, job.TypeName);
+                        await _QueueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, Ex.Message);
                         continue;
                     }
+                    
+            
 
                     var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownToken);
                     bool jobSucceeded = false;

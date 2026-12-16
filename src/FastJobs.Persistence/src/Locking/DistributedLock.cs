@@ -1,19 +1,19 @@
 using System.ComponentModel;
-using System.Data;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
 //[EditorBrowsable(EditorBrowsableState.Never)] //To stop End users from Seeing this 
-public abstract class SessionDatabaseLock : IDisposable
+public abstract class SessionDatabaseLock : IDisposable, IAsyncDisposable
 {
-    protected readonly IDbConnection _connection;
+    protected readonly DbConnection _connection;
     protected readonly string _LockResourceName;
     protected bool _disposed;
     protected bool _lockReleased;
 
     protected TimeSpan TTL  = TimeSpan.FromMinutes(1);
 
-    public SessionDatabaseLock(IDbConnection connection, string resource, TimeSpan ttl)
+    public SessionDatabaseLock(DbConnection connection, string resource, TimeSpan ttl)
     {
         _connection = connection;
         _LockResourceName = resource;
@@ -26,7 +26,22 @@ public abstract class SessionDatabaseLock : IDisposable
         _disposed = true;
 
         _connection.Dispose();
-        
+    }
+
+    public virtual async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        try
+        {
+            if (!_lockReleased)
+                await ReleaseLockAsync();
+        }
+        finally
+        {
+            await _connection.DisposeAsync();
+        }
     }
 
     public string GetResoureName()

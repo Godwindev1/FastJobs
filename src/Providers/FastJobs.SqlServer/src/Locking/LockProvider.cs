@@ -15,28 +15,31 @@ internal class MSSQLLockProvider : LockProvider
 
     public override async Task<SessionDatabaseLock?> AcquireLock(string LockResourceName, TimeSpan Timeout, CancellationToken cancellationToken)
     {
-        SqlConnection dbConnection = (SqlConnection)dbConnectionFactory.CreateConnection();
+        SqlConnection dbConnection = (SqlConnection)await dbConnectionFactory.CreateConnectionAsync(cancellationToken);
 
-        if (dbConnection.State != ConnectionState.Open)
+        try
         {
-            await dbConnection.OpenAsync(cancellationToken);
+            await using var cmd = dbConnection.CreateCommand();
+            cmd.CommandText = "EXEC sp_getapplock @Resource, @LockMode, @LockOwner, @LockTimeout";
+            cmd.Parameters.AddWithValue("@Resource", LockResourceName);
+            cmd.Parameters.AddWithValue("@LockMode", "Exclusive");
+            cmd.Parameters.AddWithValue("@LockOwner", "Session");
+            cmd.Parameters.AddWithValue("@LockTimeout", (int)Timeout.TotalMilliseconds);
+
+            var scalarResult = await cmd.ExecuteScalarAsync(cancellationToken);
+            int result = scalarResult == DBNull.Value || scalarResult == null
+                ? 0
+                : Convert.ToInt32(scalarResult);
+
+            if (result == 0)
+            {
+                return new MSSQLSessionDBLock(dbConnection, LockResourceName, Timeout);
+            }
         }
-
-        await using var cmd = dbConnection.CreateCommand();
-        cmd.CommandText = "EXEC sp_getapplock @Resource, @LockMode, @LockOwner, @LockTimeout";
-        cmd.Parameters.AddWithValue("@Resource", LockResourceName);
-        cmd.Parameters.AddWithValue("@LockMode", "Exclusive");
-        cmd.Parameters.AddWithValue("@LockOwner", "Session");
-        cmd.Parameters.AddWithValue("@LockTimeout", (int)Timeout.TotalMilliseconds);
-
-        var scalarResult = await cmd.ExecuteScalarAsync(cancellationToken);
-        int result = scalarResult == DBNull.Value || scalarResult == null
-            ? 0
-            : Convert.ToInt32(scalarResult);
-
-        if (result == 0)
+        catch
         {
-            return new MSSQLSessionDBLock(dbConnection, LockResourceName, Timeout);
+            await dbConnection.DisposeAsync();
+            throw;
         }
 
         await dbConnection.DisposeAsync();
