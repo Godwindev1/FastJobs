@@ -28,7 +28,8 @@ public partial class Worker
             Scopemanager.Resolve<IQueueRepository>(),
             Scopemanager.Resolve<IJobRepository>(),
             Scopemanager.Resolve<IStateHistoryRepository>(),
-            Scopemanager.Resolve<LockProvider>()
+            Scopemanager.Resolve<LockProvider>(), 
+            Scopemanager.Resolve<ILogger<QueueProcessor>>()
         );
 
         _workerId = workerId;

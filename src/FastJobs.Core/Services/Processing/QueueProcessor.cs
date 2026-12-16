@@ -108,6 +108,7 @@ internal class QueueProcessor
                 try
                 {
                     await CurrentWorkerHeldLock.ReleaseLockAsync();
+                    CurrentWorkerHeldLock.Dispose();
                 }
                 catch (Exception ReleaseEx)
                 {
