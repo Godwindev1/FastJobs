@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.13" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.13" />
+    <PackageReference Include="NBomber" Version="6.7.1" />
+    <PackageReference Include="NBomber.Http" Version="6.2.1" />
+    <PackageReference Include="PDFsharp" Version="6.5.0" />
+    <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <PackageReference Include="Testcontainers.MariaDb" Version="4.16.0" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.16.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\FastJobs.Core\FastJobs.csproj" />
+    <ProjectReference Include="..\..\..\src\Providers\FastJobs.MariaDB\FastJobs.MariaDB.csproj" />
+    <ProjectReference Include="..\..\..\src\Providers\FastJobs.PostgreSQL\FastJobs.PostgreSQL.csproj" />
+    <ProjectReference Include="..\..\..\src\Providers\FastJobs.SqlServer\FastJobs.SqlServer.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <SixLaborsLicenseFile>sixlabors.lic</SixLaborsLicenseFile>
+  </PropertyGroup>
+
+</Project>

@@ -19,10 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\FastJobs.Core\FastJobs.csproj" />
-    <ProjectReference Include="..\..\..\src\Providers\FastJobs.MariaDB\FastJobs.MariaDB.csproj" />
-    <ProjectReference Include="..\..\..\src\Providers\FastJobs.PostgreSQL\FastJobs.PostgreSQL.csproj" />
-    <ProjectReference Include="..\..\..\src\Providers\FastJobs.SqlServer\FastJobs.SqlServer.csproj" />
+    <PackageReference Include="FastJobs.Core" Version="1.0.1" />
+    <PackageReference Include="FastJobs.SqlServer" Version="1.0.1" />
+    <PackageReference Include="FastJobs.PostgreSQL" Version="1.0.1" />
+    <PackageReference Include="FastJobs.MariaDB" Version="1.0.1" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -1,0 +1,8 @@
+# Ignore all NBomber test output files by default
+**/results/**
+
+# Keep subdirectories navigable by Git
+!**/results/**/
+
+# Track only Markdown (.md) reports
+!**/results/**/*.md
