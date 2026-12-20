@@ -42,6 +42,7 @@ public interface IRecurringJobRepository
     /// Replaces all mutable fields of an existing recurring job.
     /// </summary>
     Task<int> UpdateByIdAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default);
+    Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, RecurringJob recurringJob, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Deletes a recurring job by its primary key.

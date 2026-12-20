@@ -71,6 +71,28 @@ public abstract class ScheduledJobRepositoryTest<TFixture>  where TFixture : Fas
         Assert.DoesNotContain(await _repository.GetAllAsync(), item => item.Id == pastId || item.Id == futureId);
     }
 
+    [Fact]
+    public async Task ScheduledJobRepository_UnitOfWorkInsertAndDelete()
+    {
+        using var scope = _fixture.Host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IScheduledJobRepository>();
+        var jobRepository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var jobId = await jobRepository.InsertAsync(CreateJob());
+        long scheduledJobId;
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            scheduledJobId = await repository.InsertAsync(
+                unitOfWork,
+                new ScheduledJobInfo { JobId = jobId, ScheduledTo = DateTime.UtcNow.AddMinutes(5) });
+            Assert.Equal(1, await repository.DeleteByIdAsync(unitOfWork, scheduledJobId));
+            await unitOfWork.CommitAsync();
+        }
+
+        Assert.Null(await repository.GetByIdAsync(scheduledJobId));
+    }
+
     private async Task<long> InsertJobAsync()
     {
         var job = CreateJob();

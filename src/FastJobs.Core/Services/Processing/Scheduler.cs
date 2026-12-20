@@ -117,13 +117,21 @@ public class Scheduler
     private async Task EnqueueScheduledJob(ScheduledJobInfo jobInfo, CancellationToken ct)
     {
         using var manager = new ScopeManager(_scopeFactory);
-        
-        var jobRepo = manager.Resolve<IJobRepository>();
-        var job = await jobRepo.GetByIdAsync(jobInfo.JobId);
 
+        var unitOfWorkFactory = manager.Resolve<IUnitOfWorkFactory>();
+        var jobRepo = manager.Resolve<IJobRepository>();
+        var queueRepo = manager.Resolve<IQueueRepository>();
+        var scheduledInfoRepo = manager.Resolve<IScheduledJobRepository>();
+
+        await using var unitOfWork = await unitOfWorkFactory.BeginAsync(ct);
+
+        var claimedRows = await scheduledInfoRepo.DeleteByIdAsync(unitOfWork, jobInfo.Id, ct);
+        if (claimedRows == 0)
+            return;
+
+        var job = await jobRepo.GetByIdAsync(unitOfWork, jobInfo.JobId, ct);
         if (job is null)
-            throw new InvalidOperationException(
-                $"Job {jobInfo.JobId} pointed to by ScheduledJobInfo does not exist.");
+            throw new InvalidOperationException($"Job {jobInfo.JobId} pointed to by ScheduledJobInfo does not exist.");
 
         var entry = new Queue
         {
@@ -132,29 +140,12 @@ public class Scheduler
             isDequeued = false,
         };
 
-        try {
-            //Update Run at Time
-            job.ScheduledRunAt = DateTimeOffset.UtcNow;
-            await jobRepo.UpdateByIdAsync(job, ct);
+        job.ScheduledRunAt = DateTimeOffset.UtcNow;
+        await jobRepo.UpdateByIdAsync(unitOfWork, job, ct);
 
-            await EnqueueJob(entry, ct, QueueNames.Critical, manager);
-            var scheduledInfoRepo = manager.Resolve<IScheduledJobRepository>();
-            await scheduledInfoRepo.DeleteByIdAsync(jobInfo.Id);
-        }
-        catch (Exception ex)
-        {
-            //---
-        }
-    }
+        entry.QueueName = QueueNames.Critical;
+        await queueRepo.EnqueueAsync(unitOfWork, entry, ct);
 
-    private async Task EnqueueJob(
-        Queue entry, 
-        CancellationToken ct, 
-        string queueName,
-        ScopeManager manager)  
-    {
-        entry.QueueName = queueName;
-        var queueRepo = manager.Resolve<IQueueRepository>();
-        await queueRepo.EnqueueAsync(entry, ct);
+        await unitOfWork.CommitAsync(ct);
     }
 }

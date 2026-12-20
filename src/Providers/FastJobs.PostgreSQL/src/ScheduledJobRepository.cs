@@ -71,14 +71,22 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
         return result.ToList();
     }
 
-    public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken)
+    public Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => DeleteByIdCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> DeleteByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return DeleteByIdCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static Task<int> DeleteByIdCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = "DELETE FROM ScheduledJobs WHERE Id = @Id;";
 
-        var command = new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken);
-        return await connection.ExecuteAsync(command);
+        var command = new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken);
+        return connection.ExecuteAsync(command);
     }
 
     /// <summary>

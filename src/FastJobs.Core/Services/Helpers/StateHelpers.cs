@@ -44,6 +44,29 @@ public class StateHelpers
         CancellationToken cancellationToken = default)
     {
         await using var unitOfWork = await _unitOfWorkFactory.BeginAsync(cancellationToken);
+        var stateHistoryId = await UpdateJobStateAsync(
+            unitOfWork,
+            jobId,
+            newStateName,
+            reason,
+            data,
+            cancellationToken);
+
+        await unitOfWork.CommitAsync(cancellationToken);
+        return stateHistoryId;
+    }
+
+    /// <summary>
+    /// Updates a job state within a caller-owned unit of work. The caller is responsible for committing it.
+    /// </summary>
+    public async Task<long> UpdateJobStateAsync(
+        IUnitOfWork unitOfWork,
+        long jobId,
+        string newStateName,
+        string reason,
+        string data = "",
+        CancellationToken cancellationToken = default)
+    {
 
         var originalJob = await _jobRepository.GetByIdAsync(unitOfWork, jobId, cancellationToken);
         if (originalJob == null)
@@ -94,7 +117,6 @@ public class StateHelpers
                 jobUpdateEx);
         }
 
-        await unitOfWork.CommitAsync(cancellationToken);
         return createdStateHistoryId;
     }
 

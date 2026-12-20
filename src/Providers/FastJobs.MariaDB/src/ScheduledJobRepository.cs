@@ -80,14 +80,22 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
     /// <summary>
     /// Deletes a scheduled job by its ID
     /// </summary>
-    public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken)
+    public Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken)
     {
-        using MySqlConnection connection = (MySqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => DeleteByIdCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> DeleteByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return DeleteByIdCoreAsync((MySqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static Task<int> DeleteByIdCoreAsync(MySqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = "DELETE FROM ScheduledJobs WHERE Id = @Id;";
 
-        var command = new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken);
-        return await connection.ExecuteAsync(command);
+        var command = new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken);
+        return connection.ExecuteAsync(command);
     }
 
     /// <summary>

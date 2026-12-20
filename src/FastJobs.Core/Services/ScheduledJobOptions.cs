@@ -81,9 +81,10 @@ namespace FastJobs {
         var scheduledJobRepository    = Scope.Resolve<IScheduledJobRepository>();
         var afterActionRepository      = Scope.Resolve<IAfterActionRepository>();
         var ProcessingServer = Scope.Resolve<ProcessingServer>();
+        await using var unitOfWork = await Scope.Resolve<IUnitOfWorkFactory>().BeginAsync(cancellationToken);
 
         // Insert the job
-        var jobId = await jobRepository.InsertAsync(_job, cancellationToken);
+        var jobId = await jobRepository.InsertAsync(unitOfWork, _job, cancellationToken);
 
         // Create state history entry
         var state = new State
@@ -95,10 +96,10 @@ namespace FastJobs {
             CreatedAt = DateTimeOffset.UtcNow
         };
 
-        var stateId = await stateHistoryRepository.InsertAsync(state, cancellationToken);
+        var stateId = await stateHistoryRepository.InsertAsync(unitOfWork, state, cancellationToken);
 
         // Update job with state ID and mark as Scheduled type
-        await jobRepository.UpdateByIdAsync(jobId, "stateID = @stateID, StateName = @StateName, JobType = @JobType",
+        await jobRepository.UpdateByIdAsync(unitOfWork, jobId, "stateID = @stateID, StateName = @StateName, JobType = @JobType",
             new Job 
             { 
                 stateID = stateId, 
@@ -114,16 +115,18 @@ namespace FastJobs {
             ScheduledTo = _scheduledTime
         };
 
-        var scheduledJobId = await scheduledJobRepository.InsertAsync(scheduledJobInfo, cancellationToken);
+        await scheduledJobRepository.InsertAsync(unitOfWork, scheduledJobInfo, cancellationToken);
 
+        await BuildAfterActionChainAsync(unitOfWork, jobId, afterActionRepository, jobRepository, cancellationToken);
+
+        await unitOfWork.CommitAsync(cancellationToken);
         ProcessingServer.NotifyScheduledJobAdded();
-
-        await BuildAfterActionChainAsync(jobId, afterActionRepository, jobRepository, cancellationToken);
 
     }
 
 
     private async Task BuildAfterActionChainAsync(
+        IUnitOfWork unitOfWork,
         long jobId,
         IAfterActionRepository afterActionRepository,
         IJobRepository jobRepository,
@@ -139,12 +142,13 @@ namespace FastJobs {
                 _afterActionConfigs[i](builder);
 
                 var model = builder.Build(jobId, chainNo: i, lastActionId: lastInsertedId);
-                var insertedId = await afterActionRepository.InsertAsync(model, cancellationToken);
+                var insertedId = await afterActionRepository.InsertAsync(unitOfWork, model, cancellationToken);
 
                 // Link the previous action's NextActionId to this one
                 if (lastInsertedId != 0)
                 {
                     await afterActionRepository.UpdateByIdAsync(
+                        unitOfWork,
                         lastInsertedId,
                         "NextActionId = @NextActionId",
                         new AfterActionModel { NextActionID = insertedId },
@@ -154,7 +158,7 @@ namespace FastJobs {
                 if(i == 0)
                 {
                     //Update Job With First ID
-                    await jobRepository.UpdateByIdAsync(jobId, "AfterActionId = @AfterActionId",
+                    await jobRepository.UpdateByIdAsync(unitOfWork, jobId, "AfterActionId = @AfterActionId",
                     new Job { AfterActionId = insertedId }, cancellationToken);
                 }
 

@@ -150,10 +150,18 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
         return row is null ? null : MapToDomain(row);
     }
 
-    public async Task<int> UpdateByIdAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    public Task<int> UpdateByIdAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
     {
-        using MySqlConnection connection = (MySqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => UpdateByIdCoreAsync(connection, null, recurringJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    {
+        return UpdateByIdCoreAsync((MySqlConnection)unitOfWork.Connection, unitOfWork.Transaction, recurringJob, cancellationToken);
+    }
+
+    private static Task<int> UpdateByIdCoreAsync(MySqlConnection connection, DbTransaction? transaction, RecurringJob recurringJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         UPDATE RecurringJobs
         SET
@@ -184,9 +192,9 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
             recurringJob.ExecutingInstances,
             recurringJob.ExecutedInstances,
             recurringJob.AfterActionExecutionMode
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await connection.ExecuteAsync(command);
+        return connection.ExecuteAsync(command);
     }
 
     

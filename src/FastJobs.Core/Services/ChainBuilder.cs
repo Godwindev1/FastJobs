@@ -70,11 +70,13 @@ public class ChainJobBuilder
         var scheduledJobRepository = scope.Resolve<IScheduledJobRepository>();
         var afterActionRepo  = scope.Resolve<IAfterActionRepository>();
         var stateHistoryRepo = scope.Resolve<IStateHistoryRepository>();
+        var processingServer = scope.Resolve<ProcessingServer>();
+        await using var unitOfWork = await scope.Resolve<IUnitOfWorkFactory>().BeginAsync(cancellationToken);
 
         // ── Step 1: Insert all jobs, none enqueued yet ────────────────────
         var jobIds = new List<long>();
         foreach (var job in _steps)
-            jobIds.Add(await jobRepo.InsertAsync(job, cancellationToken));
+            jobIds.Add(await jobRepo.InsertAsync(unitOfWork, job, cancellationToken));
 
         // ── Step 2: Wire ChainAfterActions front-to-back ──────────────────
         // Each job except the last gets a ChainAfterAction pointing at the next job
@@ -90,9 +92,10 @@ public class ChainJobBuilder
                 NextActionID = 0
             };
 
-            var actionId = await afterActionRepo.InsertAsync(action, cancellationToken);
+            var actionId = await afterActionRepo.InsertAsync(unitOfWork, action, cancellationToken);
 
             await jobRepo.UpdateByIdAsync(
+                unitOfWork,
                 jobIds[i],
                 "AfterActionId = @AfterActionId",
                 new Job { AfterActionId = actionId },
@@ -113,9 +116,10 @@ public class ChainJobBuilder
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
-            var stateId = await stateHistoryRepo.InsertAsync(state, cancellationToken);
+            var stateId = await stateHistoryRepo.InsertAsync(unitOfWork, state, cancellationToken);
 
             await jobRepo.UpdateByIdAsync(
+                unitOfWork,
                 jobIds[0],
                 "stateID = @stateID, StateName = @StateName, ScheduledRunAt = @ScheduledRunAt",
                 new Job { stateID = stateId, StateName = QueueStateTypes.Enqueued, ScheduledRunAt = OptionalSchedule  },
@@ -123,6 +127,7 @@ public class ChainJobBuilder
             );
 
             await scheduledJobRepository.InsertAsync(
+                unitOfWork,
                 new ScheduledJobInfo {
                 ScheduledTo = OptionalSchedule, 
                 JobId = jobIds[0]
@@ -141,16 +146,17 @@ public class ChainJobBuilder
                 CreatedAt = DateTimeOffset.UtcNow
             };
 
-            var stateId = await stateHistoryRepo.InsertAsync(state, cancellationToken);
+            var stateId = await stateHistoryRepo.InsertAsync(unitOfWork, state, cancellationToken);
 
             await jobRepo.UpdateByIdAsync(
+                unitOfWork,
                 jobIds[0],
                 "stateID = @stateID, StateName = @StateName, ScheduledRunAt = @ScheduledRunAt",
                 new Job { stateID = stateId, StateName = QueueStateTypes.Enqueued, ScheduledRunAt = DateTimeOffset.UtcNow },
                 cancellationToken
             );
 
-            await queueRepo.EnqueueAsync(new Queue
+            await queueRepo.EnqueueAsync(unitOfWork, new Queue
             {
                 JobId      = jobIds[0],
                 QueueName  = FastJobConstants.DefaultQueue,
@@ -158,6 +164,9 @@ public class ChainJobBuilder
                 DequeuedAt = DateTimeOffset.UtcNow
             }, cancellationToken);
         }
-       
+
+        await unitOfWork.CommitAsync(cancellationToken);
+        if (FirstJobisScheduled)
+            processingServer.NotifyScheduledJobAdded();
     }
 }

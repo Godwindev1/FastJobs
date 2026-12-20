@@ -10,6 +10,7 @@ public interface IScheduledJobRepository
     Task<List<ScheduledJobInfo>> GetAllAsync(CancellationToken cancellationToken = default);
 
     Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken = default);
+    Task<int> DeleteByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken = default);
 
     Task<int> UpdateByIdAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken = default);
 
