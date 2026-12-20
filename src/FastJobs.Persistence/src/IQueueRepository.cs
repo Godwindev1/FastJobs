@@ -9,6 +9,7 @@ public interface IQueueRepository
     Task<List<Queue>> GetAllQueueEntries(CancellationToken cancellationToken = default);
     Task<bool> ExistsAny(CancellationToken cancellationToken = default);
     Task<bool> RemoveAsync(long id, CancellationToken cancellationToken = default);
+    Task<bool> RemoveAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken = default);
     Task<Queue?> Dequeue(string  Queuename, CancellationToken cancellationToken = default);
     public Task<int> Update(Queue queueEntry, CancellationToken cancellationToken = default);
 

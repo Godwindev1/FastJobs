@@ -65,6 +65,32 @@ public abstract class QueueRepositoryTest<TFixture> where TFixture : FastJobsHos
     }
 
     [Fact]
+    public async Task QueueRepository_UnitOfWorkRemoveRollsBackUntilCommitted()
+    {
+        using var scope = _fixture.Host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IQueueRepository>();
+        var jobRepository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var jobId = await jobRepository.InsertAsync(CreateJob());
+        var queueId = await repository.EnqueueAsync(CreateQueueEntry(jobId, $"UnitOfWorkQueue-{Guid.NewGuid():N}"));
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            Assert.True(await repository.RemoveAsync(unitOfWork, queueId));
+        }
+
+        Assert.NotNull(await repository.GetQueueEntry(queueId));
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            Assert.True(await repository.RemoveAsync(unitOfWork, queueId));
+            await unitOfWork.CommitAsync();
+        }
+
+        Assert.Null(await repository.GetQueueEntry(queueId));
+    }
+
+    [Fact]
     public async Task QueueRepository_GetAllExistsAndDequeue()
     {
         var jobId = await InsertJobAsync();

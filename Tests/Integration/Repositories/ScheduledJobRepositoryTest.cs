@@ -93,6 +93,31 @@ public abstract class ScheduledJobRepositoryTest<TFixture>  where TFixture : Fas
         Assert.Null(await repository.GetByIdAsync(scheduledJobId));
     }
 
+    [Fact]
+    public async Task ScheduledJobRepository_UnitOfWorkUpdateRollsBackWithoutCommit()
+    {
+        using var scope = _fixture.Host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IScheduledJobRepository>();
+        var jobRepository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var originalJobId = await jobRepository.InsertAsync(CreateJob());
+        var replacementJobId = await jobRepository.InsertAsync(CreateJob());
+        var scheduledJobId = await repository.InsertAsync(
+            new ScheduledJobInfo { JobId = originalJobId, ScheduledTo = DateTime.UtcNow.AddMinutes(5) });
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            var scheduledJob = await repository.GetByIdAsync(unitOfWork, scheduledJobId);
+            Assert.NotNull(scheduledJob);
+            scheduledJob!.JobId = replacementJobId;
+
+            Assert.Equal(1, await repository.UpdateByIdAsync(unitOfWork, scheduledJob));
+            Assert.Equal(replacementJobId, (await repository.GetByIdAsync(unitOfWork, scheduledJobId))!.JobId);
+        }
+
+        Assert.Equal(originalJobId, (await repository.GetByIdAsync(scheduledJobId))!.JobId);
+    }
+
     private async Task<long> InsertJobAsync()
     {
         var job = CreateJob();

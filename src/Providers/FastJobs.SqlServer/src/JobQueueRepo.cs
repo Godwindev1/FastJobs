@@ -92,17 +92,21 @@ internal sealed class QueueRepository : IQueueRepository
     }
 
 
-    public async Task<bool> RemoveAsync(long id, CancellationToken cancellationToken )
+    public Task<bool> RemoveAsync(long id, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => RemoveCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
-        const string sql = @"
-        DELETE FROM Queue
-        WHERE Id = @Id;";
+    public Task<bool> RemoveAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return RemoveCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
 
-        var command = new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken);
-        var rows = await _connection.ExecuteAsync(command);
-        return rows > 0;
+    private static async Task<bool> RemoveCoreAsync(SqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
+        const string sql = "DELETE FROM Queue WHERE Id = @Id;";
+        var command = new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken);
+        return await connection.ExecuteAsync(command) > 0;
     }
 
     public async Task<int> Update(Queue queueEntry, CancellationToken cancellationToken )

@@ -50,14 +50,21 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
         return await operation(connection);
     }
 
-    public async Task<ScheduledJobInfo?> GetByIdAsync(long id, CancellationToken cancellationToken)
+    public Task<ScheduledJobInfo?> GetByIdAsync(long id, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => GetByIdCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<ScheduledJobInfo?> GetByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return GetByIdCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static Task<ScheduledJobInfo?> GetByIdCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = "SELECT * FROM ScheduledJobs WHERE Id = @Id;";
-
-        var command = new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken);
-        return await connection.QuerySingleOrDefaultAsync<ScheduledJobInfo>(command);
+        var command = new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken);
+        return connection.QuerySingleOrDefaultAsync<ScheduledJobInfo>(command);
     }
 
     public async Task<List<ScheduledJobInfo>> GetAllAsync(CancellationToken cancellationToken)
@@ -92,25 +99,31 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
     /// <summary>
     /// Updates a complete scheduled job record
     /// </summary>
-    public async Task<int> UpdateByIdAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    public Task<int> UpdateByIdAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => UpdateByIdCoreAsync(connection, null, scheduledJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    {
+        return UpdateByIdCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, scheduledJob, cancellationToken);
+    }
+
+    private static Task<int> UpdateByIdCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         UPDATE ScheduledJobs
         SET
             JobId = @JobId,
             ScheduledTo = @ScheduledTo
         WHERE Id = @Id;";
-
         var command = new CommandDefinition(sql, new
         {
             scheduledJob.Id,
             scheduledJob.JobId,
             scheduledJob.ScheduledTo
-        }, cancellationToken: cancellationToken);
-
-        return await connection.ExecuteAsync(command);
+        }, transaction: transaction, cancellationToken: cancellationToken);
+        return connection.ExecuteAsync(command);
     }
 
     /// <summary>

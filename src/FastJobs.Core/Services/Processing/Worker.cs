@@ -13,8 +13,6 @@ public partial class Worker
     private readonly IServiceScopeFactory serviceScopeFactory;
     private CancellationTokenSource? _heartbeatCts; 
 
-    private readonly QueueProcessor _QueueProcessor;
-    
     private ILogger<Worker> _logger;
 
     private string _WorkerName;
@@ -23,15 +21,6 @@ public partial class Worker
     internal Worker(int workerId, string workerName, IServiceScopeFactory serviceScope, CancellationToken shutdownToken)
     {
         using var Scopemanager = new ScopeManager(serviceScope);
-        
-        _QueueProcessor = new QueueProcessor(
-            Scopemanager.Resolve<IQueueRepository>(),
-            Scopemanager.Resolve<IJobRepository>(),
-            Scopemanager.Resolve<IStateHistoryRepository>(),
-            Scopemanager.Resolve<IUnitOfWorkFactory>(),
-            Scopemanager.Resolve<LockProvider>(), 
-            Scopemanager.Resolve<ILogger<QueueProcessor>>()
-        );
 
         _workerId = workerId;
         _WorkerName = workerName;
@@ -57,10 +46,12 @@ public partial class Worker
         {
             while (!_shutdownToken.IsCancellationRequested)
             {
+                using var Scope = new ScopeManager(serviceScopeFactory);
+                var queueProcessor = Scope.Resolve<QueueProcessor>();
                 Tuple<Queue, SessionDatabaseLock>? JobQueueDetails = null;
 
   
-                if (await _QueueProcessor.AllQueuesEmpty(_shutdownToken))
+                if (await queueProcessor.AllQueuesEmpty(_shutdownToken))
                 {
                     await RestWorker(workerRecord);
                     await Task.Delay(300, _shutdownToken); 
@@ -73,18 +64,16 @@ public partial class Worker
                 {
                      // Must re-check — another worker may have dequeued
                     // the last job between our outer check and acquiring the lock
-                    if (await _QueueProcessor.AllQueuesEmpty(_shutdownToken))
+                    if (await queueProcessor.AllQueuesEmpty(_shutdownToken))
                         continue;
 
-                    JobQueueDetails = await _QueueProcessor.Dequeue(_shutdownToken);
+                    JobQueueDetails = await queueProcessor.Dequeue(_shutdownToken);
                 }
                 finally
                 {
                     _semaphore.Release();
                 }
 
-                using (var Scope = new ScopeManager(serviceScopeFactory))
-                {
                     if (JobQueueDetails == null)
                         continue;
 
@@ -97,7 +86,7 @@ public partial class Worker
                     // If the job has expired by the time we got it, skip processing And Change the Jobs State 
                     if (job.ExpiresAt.HasValue && DateTimeOffset.UtcNow >= job.ExpiresAt.Value)
                     {
-                        await _QueueProcessor.ExpireJobAsync(JobQueueDetails.Item1, JobQueueDetails.Item2);
+                        await queueProcessor.ExpireJobAsync(JobQueueDetails.Item1, JobQueueDetails.Item2);
                         continue;
                     }
                         
@@ -108,7 +97,7 @@ public partial class Worker
                     catch (Exception Ex)
                     {
                         _logger.LogError(Ex, "Job #{JobID} of type {TypeName} could not be resolved. Marking job as failed.", job.Id, job.TypeName);
-                        await _QueueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, Ex.Message);
+                        await queueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, Ex.Message);
                         continue;
                     }
                     
@@ -154,7 +143,7 @@ public partial class Worker
                     }
                     catch (TerminateJobException ex)
                     {
-                        await _QueueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, ex.Message);
+                        await queueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, ex.Message);
                     }
                     catch (Exception ex)
                     {
@@ -162,11 +151,11 @@ public partial class Worker
                         if( !(job.RetryCount >= job.MaxRetries))
                         {
                             _logger.LogError(ex, "Job #{JobID} of type {DeclaringTypeName} Beginning Retry {RetryCOunt}  ", job.Id, job.MethodDeclaringTypeName, job.RetryCount + 1);
-                            await _QueueProcessor.RequeueJobAsync(JobQueueDetails.Item1, JobQueueDetails.Item2, Scope, ex.Message);
+                            await queueProcessor.RequeueJobAsync(JobQueueDetails.Item1, JobQueueDetails.Item2, Scope, ex.Message);
                         }
                         else
                         {
-                            await _QueueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, ex.Message);
+                            await queueProcessor.FailJobAsync(job, JobQueueDetails.Item1, JobQueueDetails.Item2, ex.Message);
                         }
 
                     }
@@ -187,7 +176,7 @@ public partial class Worker
                     {
                         if(jobSucceeded)
                         {
-                           await _QueueProcessor.CompleteJobAsync(JobQueueDetails.Item1, JobQueueDetails.Item2);
+                           await queueProcessor.CompleteJobAsync(JobQueueDetails.Item1, JobQueueDetails.Item2);
                         }
                     }
                     catch (Exception ex)
@@ -198,14 +187,11 @@ public partial class Worker
                             job.MethodDeclaringTypeName                             );
                     }
 
-
-                  
                     await RunAfterAction(job, Scope, jobSucceeded); 
                     await Reschedule(job, Scope, jobSucceeded);
                     
                     jobContext.SetJob(null);
 
-                }
             }
         }
         catch (OperationCanceledException)
