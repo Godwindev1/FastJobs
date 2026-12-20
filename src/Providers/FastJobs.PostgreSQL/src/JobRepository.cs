@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using Dapper;
 using Npgsql;
 
@@ -17,10 +18,18 @@ internal sealed class JobRepository : IJobRepository
     /// Inserts New Job To Jobs persistence Store
     /// </summary>
     /// <returns>Returns Id of inserted Job</returns>
-    public async Task<long> InsertAsync(Job job, CancellationToken cancellationToken)
+    public Task<long> InsertAsync(Job job, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, Job job, CancellationToken cancellationToken)
+    {
+        return InsertCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, job, cancellationToken);
+    }
+
+    private static async Task<long> InsertCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, Job job, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO Jobs
         (AfterActionId, TypeName, JobType, MethodName, MethodDeclaringTypeName, StateID, ParameterTypeNamesJson, ArgumentsJson,
@@ -30,12 +39,12 @@ internal sealed class JobRepository : IJobRepository
         @Queue, @StateName, @RetryCount, @MaxRetries, @misfirePolicy, @CreatedAt, @ScheduledRunAt, @ExpiresAt)
         RETURNING Id;";
 
-        return await _connection.ExecuteScalarAsync<long>(new CommandDefinition(sql, job, cancellationToken: cancellationToken));
+        return await connection.ExecuteScalarAsync<long>(new CommandDefinition(sql, job, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     public async Task<List<Job>> GetAllAsync(CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM Jobs ORDER BY CreatedAt DESC;";
 
@@ -45,19 +54,27 @@ internal sealed class JobRepository : IJobRepository
         return result.ToList();
     }
 
-    public async Task<Job?> GetByIdAsync(long id, CancellationToken cancellationToken)
+    public Task<Job?> GetByIdAsync(long id, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => GetByIdCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<Job?> GetByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return GetByIdCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static Task<Job?> GetByIdCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = "SELECT * FROM Jobs WHERE Id = @Id";
 
-        return await _connection.QuerySingleOrDefaultAsync<Job>(
-            new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken));
+        return connection.QuerySingleOrDefaultAsync<Job>(
+            new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "DELETE FROM Jobs WHERE Id = @Id";
 
@@ -69,10 +86,18 @@ internal sealed class JobRepository : IJobRepository
     /// Updates the Complete Job record
     /// </summary>
     /// <returns> returns affected rows</returns>
-    public async Task<int> UpdateByIdAsync(Job job, CancellationToken cancellationToken)
+    public Task<int> UpdateByIdAsync(Job job, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => UpdateByIdCoreAsync(connection, null, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, Job job, CancellationToken cancellationToken)
+    {
+        return UpdateByIdCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, job, cancellationToken);
+    }
+
+    private static async Task<int> UpdateByIdCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, Job job, CancellationToken cancellationToken)
+    {
         const string sql = @"
         UPDATE Jobs
         SET
@@ -113,9 +138,9 @@ internal sealed class JobRepository : IJobRepository
             job.CreatedAt,
             job.ScheduledRunAt,
             job.ExpiresAt
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await _connection.ExecuteAsync(command);
+        return await connection.ExecuteAsync(command);
     }
 
     /// <summary>
@@ -123,22 +148,36 @@ internal sealed class JobRepository : IJobRepository
     /// </summary>
     /// <param name="id">id of Job </param>
     /// <param name="SqlValues"> Values formatted By @value (dapper format) </param>
-    public async Task<int> UpdateByIdAsync(long id, string SqlValues, Job job, CancellationToken cancellationToken)
+    public Task<int> UpdateByIdAsync(long id, string SqlValues, Job job, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => UpdatePartialByIdCoreAsync(connection, null, id, SqlValues, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, long id, string SqlValues, Job job, CancellationToken cancellationToken)
+    {
+        return UpdatePartialByIdCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, SqlValues, job, cancellationToken);
+    }
+
+    private static Task<int> UpdatePartialByIdCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, long id, string SqlValues, Job job, CancellationToken cancellationToken)
+    {
         string sql = $@"
         UPDATE Jobs
         SET
           {SqlValues}
         WHERE Id = {id}";
 
-        return await _connection.ExecuteAsync(new CommandDefinition(sql, job, cancellationToken: cancellationToken));
+        return connection.ExecuteAsync(new CommandDefinition(sql, job, transaction: transaction, cancellationToken: cancellationToken));
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<int> CountByStateAsync(string stateName, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT COUNT(*) FROM Jobs WHERE StateName = @StateName";
 
@@ -148,7 +187,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountRetryingAsync(CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -161,7 +200,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountCompletedSinceAsync(DateTimeOffset since, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -174,7 +213,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountFailedSinceAsync(DateTimeOffset since, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -187,7 +226,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountStateBetween(string statename, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -202,7 +241,7 @@ internal sealed class JobRepository : IJobRepository
     public async Task<List<Job>> GetMisfiredJobsAsync(DateTimeOffset cutoff, CancellationToken ct = default)
     {
         //Misfired Job Cannot be Completed or Failed
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT * FROM Jobs
@@ -219,7 +258,7 @@ internal sealed class JobRepository : IJobRepository
     //Return Count of jobs deleted
     public async Task<int> PruneCompletedJobs(CancellationToken ct = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "DELETE FROM Jobs WHERE StateName = @CompletedState";
 
@@ -230,7 +269,7 @@ internal sealed class JobRepository : IJobRepository
     //Return Count of jobs deleted
     public async Task<int> PruneExpiredJobs(CancellationToken ct = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "DELETE FROM Jobs WHERE NOW() > ExpiresAt;";
 

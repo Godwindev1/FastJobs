@@ -77,6 +77,31 @@ public abstract class RecurringJobRepositoryTest<TFixture>  where TFixture : Fas
         Assert.True(next is null || next.id > 0);
     }
 
+    [Fact]
+    public async Task RecurringJobRepository_UnitOfWorkInsertAndUpdate()
+    {
+        using var scope = _fixture.Host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IRecurringJobRepository>();
+        var jobRepository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var jobId = await jobRepository.InsertAsync(CreateJob());
+        var recurringJob = CreateRecurringJob(jobId);
+        long recurringJobId;
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            recurringJobId = await repository.InsertAsync(unitOfWork, recurringJob);
+            recurringJob.id = recurringJobId;
+            recurringJob.ExecutedInstances = 3;
+            Assert.Equal(1, await repository.UpdateByIdAsync(unitOfWork, recurringJob));
+            await unitOfWork.CommitAsync();
+        }
+
+        var savedRecurringJob = await repository.GetByIdAsync(recurringJobId);
+        Assert.NotNull(savedRecurringJob);
+        Assert.Equal(3, savedRecurringJob!.ExecutedInstances);
+    }
+
     private async Task<long> InsertJobAsync()
     {
         var job = CreateJob();

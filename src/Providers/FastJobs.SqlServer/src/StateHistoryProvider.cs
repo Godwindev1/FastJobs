@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using Dapper;
 using Microsoft.Data.SqlClient;
 
@@ -14,10 +15,18 @@ internal sealed class StateHistoryRepository : IStateHistoryRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<long> InsertAsync(State job, CancellationToken cancellationToken )
+    public Task<long> InsertAsync(State job, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, State job, CancellationToken cancellationToken)
+    {
+        return InsertCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, job, cancellationToken);
+    }
+
+    private static async Task<long> InsertCoreAsync(SqlConnection connection, DbTransaction? transaction, State job, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO State
         (StateName, data, Reason, JobId, CreatedAt)
@@ -26,27 +35,34 @@ internal sealed class StateHistoryRepository : IStateHistoryRepository
 
         SELECT SCOPE_IDENTITY()";
         
-        var result = await _connection.ExecuteScalarAsync<long>(new CommandDefinition(sql, job, cancellationToken: cancellationToken));
-        return result;   
+        return await connection.ExecuteScalarAsync<long>(new CommandDefinition(sql, job, transaction: transaction, cancellationToken: cancellationToken));
     }
 
-    public async Task InsertAsync(IEnumerable<State> states, CancellationToken cancellationToken )
+    public Task InsertAsync(IEnumerable<State> states, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => InsertManyCoreAsync(connection, null, states, cancellationToken), cancellationToken);
+    }
 
+    public Task InsertAsync(IUnitOfWork unitOfWork, IEnumerable<State> states, CancellationToken cancellationToken)
+    {
+        return InsertManyCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, states, cancellationToken);
+    }
+
+    private static Task InsertManyCoreAsync(SqlConnection connection, DbTransaction? transaction, IEnumerable<State> states, CancellationToken cancellationToken)
+    {
         const string sql = @"
             INSERT INTO State
             (StateName, Data, Reason, JobId, CreatedAt)
             VALUES
             (@StateName, @Data, @Reason, @JobId, @CreatedAt);";
 
-        await _connection.ExecuteAsync(
-            new CommandDefinition(sql, states, cancellationToken: cancellationToken)
+        return connection.ExecuteAsync(
+            new CommandDefinition(sql, states, transaction: transaction, cancellationToken: cancellationToken)
         );
     }
     public async Task<State?> GetByIdAsync(long id, CancellationToken cancellationToken )
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT * FROM State WHERE Id = @Id AND DeletedAt IS NULL
@@ -57,28 +73,46 @@ internal sealed class StateHistoryRepository : IStateHistoryRepository
     }
 
 
-    public async Task<int> SoftDeleteByIdAsync(long id, CancellationToken cancellationToken = default)
+    public Task<int> SoftDeleteByIdAsync(long id, CancellationToken cancellationToken = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => SoftDeleteCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> SoftDeleteByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken = default)
+    {
+        return SoftDeleteCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static Task<int> SoftDeleteCoreAsync(SqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = @"
             UPDATE State
             SET DeletedAt = @DeletedAt
             WHERE Id = @Id AND DeletedAt IS NULL
         ";
 
-        var result = await _connection.ExecuteAsync(
-            new CommandDefinition(sql, new { DeletedAt = DateTimeOffset.UtcNow, Id = id }, cancellationToken: cancellationToken)
+        return connection.ExecuteAsync(
+            new CommandDefinition(sql, new { DeletedAt = DateTimeOffset.UtcNow, Id = id }, transaction: transaction, cancellationToken: cancellationToken)
         );
+    }
 
-        return result;
+    private async Task<T> WithConnectionAsync<T>(Func<SqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
+    }
+
+    private async Task WithConnectionAsync(Func<SqlConnection, Task> operation, CancellationToken cancellationToken)
+    {
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        await operation(connection);
     }
 
     // In StateHistoryRepository
 
     public async Task<JobTimestamps?> GetTimestampsByJobIdAsync(long jobId, CancellationToken cancellationToken = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT

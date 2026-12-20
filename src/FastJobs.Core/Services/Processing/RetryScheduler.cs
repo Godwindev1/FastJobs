@@ -4,53 +4,52 @@ using FastJobs.Persistence;
 internal  static class JobRetryScheduler
 {
     public static async Task RescheduleAsync(
+        IUnitOfWork unitOfWork,
         Job job,
         DateTimeOffset scheduledTime,
         IJobRepository jobRepository,
-        IStateHistoryRepository stateHistoryRepository,
+        StateHelpers stateHelpers,
         IScheduledJobRepository scheduledJobRepository,
-        ProcessingServer processingServer,
-        string reason = null,
+        string? reason = null,
         CancellationToken cancellationToken = default)
     {
-        // 1. Record the new state
-        var state = new State
-        {
-            JobID     = job.Id ?? 0,
-            StateName = QueueStateTypes.Scheduled,
-            Reason    = reason ?? $"Job #{job.Id} Requeued for {scheduledTime:O}",
-            data      = $"Scheduled to {scheduledTime:O}",
-            CreatedAt = DateTimeOffset.UtcNow
-        };
+        var stateId = await stateHelpers.UpdateJobStateAsync(
+            unitOfWork,
+            job.Id ?? 0,
+            QueueStateTypes.Scheduled,
+            reason ?? $"Job #{job.Id} Requeued for {scheduledTime:O}",
+            $"Scheduled to {scheduledTime:O}",
+            cancellationToken);
 
-        var stateId = await stateHistoryRepository.InsertAsync(state, cancellationToken);
-
-        job.RetryCount = job.RetryCount + 1;
+        job.RetryCount++;
         job.stateID = stateId;
         job.StateName = QueueStateTypes.Scheduled;
+        var updatedJob = await jobRepository.UpdateByIdAsync(
+            unitOfWork,
+            job.Id ?? 0,
+            "RetryCount = @RetryCount",
+            job,
+            cancellationToken);
+        if (updatedJob == 0)
+            throw new InvalidOperationException($"Job {job.Id} could not be updated with its retry count.");
 
-        // 2. Update the job's state pointer only — all other job data untouched
-        await jobRepository.UpdateByIdAsync(
-           job,
-           cancellationToken);
-
-        // 3. Upsert the scheduled time — row may already exist if this is a re-reschedule
-        var existing = await scheduledJobRepository.GetByIdAsync(job.Id ?? 0, cancellationToken);
+        var existing = await scheduledJobRepository.GetByIdAsync(unitOfWork, job.Id ?? 0, cancellationToken);
 
         if (existing is null)
         {
             await scheduledJobRepository.InsertAsync(
+                unitOfWork,
                 new ScheduledJobInfo { JobId = job.Id ?? 0, ScheduledTo = scheduledTime },
                 cancellationToken);
         }
         else
         {
-            await scheduledJobRepository.UpdateByIdAsync(
+            var updatedScheduledJob = await scheduledJobRepository.UpdateByIdAsync(
+                unitOfWork,
                 new ScheduledJobInfo {Id = existing.Id,  ScheduledTo = scheduledTime },
                 cancellationToken);
+            if (updatedScheduledJob == 0)
+                throw new InvalidOperationException($"Scheduled job {existing.Id} could not be updated for retry.");
         }
-
-        // 4. Wake the scheduler
-        processingServer.NotifyScheduledJobAdded();
     }
 }

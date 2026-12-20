@@ -196,6 +196,7 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
         var scheduledJobRepository = scope.Resolve<IScheduledJobRepository>();
         var afterActionRepository   = scope.Resolve<IAfterActionRepository>();
         var processingServer = scope.Resolve<ProcessingServer>();
+        await using var unitOfWork = await scope.Resolve<IUnitOfWorkFactory>().BeginAsync(cancellationToken);
 
         // Compute first run
         var recurringJobTemp = new RecurringJob
@@ -206,16 +207,13 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
         };
         var firstRun = recurringJobTemp.ComputeNextRun(_startTime.Value);
 
-        // Use transaction for all inserts/updates
-        // Note: Assuming repositories support transactions, or wrap in a transaction scope
-
         // Set expiry on Job entity if specified
         if (_expiresAt.HasValue)
         {
             _job.ExpiresAt = _expiresAt.Value;
         }
 
-        var jobId = await jobRepository.InsertAsync(_job, cancellationToken);
+        var jobId = await jobRepository.InsertAsync(unitOfWork, _job, cancellationToken);
 
         var state = new State
         {
@@ -226,9 +224,10 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
             CreatedAt = DateTimeOffset.UtcNow
         };
 
-        var stateId = await stateHistoryRepository.InsertAsync(state, cancellationToken);
+        var stateId = await stateHistoryRepository.InsertAsync(unitOfWork, state, cancellationToken);
 
         await jobRepository.UpdateByIdAsync(
+            unitOfWork,
             jobId,
             "stateID = @stateID, StateName = @StateName, JobType = @JobType",
             new Job
@@ -252,7 +251,7 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
             AfterActionExecutionMode = _afterActionExecutionMode
         };
 
-        var recurringId = await recurringJobRepository.InsertAsync(recurringJob, cancellationToken);
+        var recurringId = await recurringJobRepository.InsertAsync(unitOfWork, recurringJob, cancellationToken);
 
         // Insert first scheduled job
         var scheduledJob = new ScheduledJobInfo
@@ -260,17 +259,17 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
             JobId = jobId,
             ScheduledTo = firstRun.Value
         };
-        var scheduledId = await scheduledJobRepository.InsertAsync(scheduledJob, cancellationToken);
+        var scheduledId = await scheduledJobRepository.InsertAsync(unitOfWork, scheduledJob, cancellationToken);
 
         // Update recurring job with NextScheduledID
         recurringJob.id = recurringId;
         recurringJob.NextScheduledID = scheduledId;
-        await recurringJobRepository.UpdateByIdAsync(recurringJob, cancellationToken);
+        await recurringJobRepository.UpdateByIdAsync(unitOfWork, recurringJob, cancellationToken);
 
+        await BuildAfterActionChainAsync(unitOfWork, jobId, afterActionRepository, jobRepository, cancellationToken);
+
+        await unitOfWork.CommitAsync(cancellationToken);
         processingServer.NotifyScheduledJobAdded();
-
-        await BuildAfterActionChainAsync(jobId, afterActionRepository, jobRepository, cancellationToken);
-
     }
 
      /// <summary>Parses a 5- or 6-field cron expression, throwing on invalid input.</summary>
@@ -295,6 +294,7 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
 
 
       private async Task BuildAfterActionChainAsync(
+        IUnitOfWork unitOfWork,
         long jobId,
         IAfterActionRepository afterActionRepository,
         IJobRepository jobRepository,
@@ -310,12 +310,13 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
             _afterActionConfigs[i](builder);
 
             var model = builder.Build(jobId, chainNo: i, lastActionId: lastInsertedId);
-            var insertedId = await afterActionRepository.InsertAsync(model, cancellationToken);
+            var insertedId = await afterActionRepository.InsertAsync(unitOfWork, model, cancellationToken);
 
             // Link the previous action's NextActionId to this one
             if (lastInsertedId != 0)
             {
                 await afterActionRepository.UpdateByIdAsync(
+                    unitOfWork,
                     lastInsertedId,
                     "NextActionId = @NextActionId",
                     new AfterActionModel { NextActionID = insertedId },
@@ -325,7 +326,7 @@ public class RecurringJobOptions<TJob> where TJob : class, IBackGroundJob
             if(i == 0)
             {
                 //Update Job With First ID
-                await jobRepository.UpdateByIdAsync(jobId, "AfterActionId = @AfterActionId",
+                await jobRepository.UpdateByIdAsync(unitOfWork, jobId, "AfterActionId = @AfterActionId",
                 new Job { AfterActionId = insertedId }, cancellationToken);
             }
 

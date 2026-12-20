@@ -2,13 +2,16 @@ namespace FastJobs.Persistence;
 public interface IJobRepository
 {
     Task<long> InsertAsync(Job job, CancellationToken cancellationToken = default);
+    Task<long> InsertAsync(IUnitOfWork unitOfWork, Job job, CancellationToken cancellationToken = default);
 
     Task<Job?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
+    Task<Job?> GetByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken = default);
     Task<List<Job>?> GetAllAsync( CancellationToken cancellationToken = default);
 
     Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken = default);
 
     Task<int> UpdateByIdAsync(Job job, CancellationToken cancellationToken = default);
+    Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, Job job, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Flexibility in Setting Updates
@@ -17,6 +20,7 @@ public interface IJobRepository
     /// <param name="SqlValues"> Format "field1 = value1, field2 = value2 ..." </param>
     /// <returns></returns>
     Task<int> UpdateByIdAsync(long id, string SqlValues,  Job job, CancellationToken cancellationToken = default);
+    Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, long id, string SqlValues, Job job, CancellationToken cancellationToken = default);
 
     // Interface
     Task<int> CountByStateAsync(string stateName, CancellationToken cancellationToken = default);

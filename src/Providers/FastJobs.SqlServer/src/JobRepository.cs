@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Linq.Expressions;
 using FastJobs;
 using Dapper;
@@ -22,10 +23,18 @@ internal sealed class JobRepository : IJobRepository
     /// </summary>
     /// <param name="job"></param>
     /// <returns>Returns Id of inserted Job</returns>
-    public async Task<long> InsertAsync(Job job, CancellationToken cancellationToken )
+    public Task<long> InsertAsync(Job job, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, Job job, CancellationToken cancellationToken)
+    {
+        return InsertCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, job, cancellationToken);
+    }
+
+    private static async Task<long> InsertCoreAsync(SqlConnection connection, DbTransaction? transaction, Job job, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO Jobs
         (AfterActionId, TypeName, JobType, MethodName, MethodDeclaringTypeName, StateID, ParameterTypeNamesJson, ArgumentsJson,
@@ -37,16 +46,13 @@ internal sealed class JobRepository : IJobRepository
         SELECT SCOPE_IDENTITY();
         ";
 
-        var id = await _connection.ExecuteScalarAsync<long>(new CommandDefinition (sql, job, cancellationToken: cancellationToken));
-        return id;
-        
-
+        return await connection.ExecuteScalarAsync<long>(new CommandDefinition(sql, job, transaction: transaction, cancellationToken: cancellationToken));
     }
 
 
     public async Task<List<Job>> GetAllAsync(CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM Jobs ORDER BY CreatedAt DESC;"; //WHERE DeletedAt IS NULL
 
@@ -55,19 +61,27 @@ internal sealed class JobRepository : IJobRepository
 
         return result.ToList();
     }
-    public async Task<Job?> GetByIdAsync(long id, CancellationToken cancellationToken )
+    public Task<Job?> GetByIdAsync(long id, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => GetByIdCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<Job?> GetByIdAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return GetByIdCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static Task<Job?> GetByIdCoreAsync(SqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = "SELECT * FROM Jobs WHERE Id = @Id";
 
-        return await _connection.QuerySingleOrDefaultAsync<Job>(
-            new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken));
+        return connection.QuerySingleOrDefaultAsync<Job>(
+            new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken )
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             DELETE FROM Jobs WHERE Id = @Id
@@ -82,10 +96,18 @@ internal sealed class JobRepository : IJobRepository
     /// <param name="id"></param>
     /// <param name="job"></param>
     /// <returns> returns affected rows</returns>
-    public async Task<int> UpdateByIdAsync(Job job, CancellationToken cancellationToken )
+    public Task<int> UpdateByIdAsync(Job job, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => UpdateByIdCoreAsync(connection, null, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, Job job, CancellationToken cancellationToken)
+    {
+        return UpdateByIdCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, job, cancellationToken);
+    }
+
+    private static async Task<int> UpdateByIdCoreAsync(SqlConnection connection, DbTransaction? transaction, Job job, CancellationToken cancellationToken)
+    {
         const string sql = @"
         UPDATE Jobs
         SET 
@@ -126,9 +148,9 @@ internal sealed class JobRepository : IJobRepository
             job.CreatedAt, 
             job.ScheduledRunAt,
             job.ExpiresAt
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await _connection.ExecuteAsync(command);
+        return await connection.ExecuteAsync(command);
     }
 
     /// <summary>
@@ -138,23 +160,36 @@ internal sealed class JobRepository : IJobRepository
     /// <param name="SqlValues"> Values formatted By @value <dapper format> </param>
     /// <param name="job"></param>
     /// <returns></returns>
-    public async Task<int> UpdateByIdAsync(long id, string SqlValues, Job job, CancellationToken cancellationToken )
+    public Task<int> UpdateByIdAsync(long id, string SqlValues, Job job, CancellationToken cancellationToken)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => UpdatePartialByIdCoreAsync(connection, null, id, SqlValues, job, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, long id, string SqlValues, Job job, CancellationToken cancellationToken)
+    {
+        return UpdatePartialByIdCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, SqlValues, job, cancellationToken);
+    }
+
+    private static Task<int> UpdatePartialByIdCoreAsync(SqlConnection connection, DbTransaction? transaction, long id, string SqlValues, Job job, CancellationToken cancellationToken)
+    {
         string sql = $@"
         UPDATE Jobs
         SET 
           {SqlValues}
         WHERE Id = {id}";
 
-        return await _connection.ExecuteAsync(new CommandDefinition(sql, job, cancellationToken: cancellationToken));
+        return connection.ExecuteAsync(new CommandDefinition(sql, job, transaction: transaction, cancellationToken: cancellationToken));
+    }
 
+    private async Task<T> WithConnectionAsync<T>(Func<SqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<int> CountByStateAsync(string stateName, CancellationToken cancellationToken = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs 
@@ -167,7 +202,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountRetryingAsync(CancellationToken cancellationToken = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs 
@@ -181,7 +216,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountCompletedSinceAsync(DateTimeOffset since, CancellationToken cancellationToken = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -195,7 +230,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountFailedSinceAsync(DateTimeOffset since, CancellationToken cancellationToken = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -209,7 +244,7 @@ internal sealed class JobRepository : IJobRepository
 
     public async Task<int> CountStateBetween( string statename, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default)
         {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT COUNT(*) FROM Jobs
@@ -227,7 +262,7 @@ internal sealed class JobRepository : IJobRepository
     public async Task<List<Job>> GetMisfiredJobsAsync(DateTimeOffset cutoff, CancellationToken ct = default)
     {
         //Misfired Job Cannot be Completed or Failed 
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         
         const string sql = @"
@@ -247,7 +282,7 @@ internal sealed class JobRepository : IJobRepository
     //Return Count of jobs deleted
     public async Task<int> PruneCompletedJobs(CancellationToken ct = default)
     {
-         using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+         using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
    
         const string sql = @"
             DELETE FROM Jobs
@@ -262,7 +297,7 @@ internal sealed class JobRepository : IJobRepository
     //Return Count of jobs deleted
     public async Task<int> PruneExpiredJobs(CancellationToken ct = default)
     {
-        using SqlConnection _connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection _connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
    
         const string sql = @"
             DELETE FROM Jobs

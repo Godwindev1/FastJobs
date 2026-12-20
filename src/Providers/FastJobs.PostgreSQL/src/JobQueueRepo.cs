@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -12,10 +13,18 @@ internal sealed class QueueRepository : IQueueRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<long> EnqueueAsync(Queue jobEntry, CancellationToken cancellationToken)
+    public Task<long> EnqueueAsync(Queue jobEntry, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => EnqueueCoreAsync(connection, null, jobEntry, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> EnqueueAsync(IUnitOfWork unitOfWork, Queue jobEntry, CancellationToken cancellationToken)
+    {
+        return EnqueueCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, jobEntry, cancellationToken);
+    }
+
+    private static Task<long> EnqueueCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, Queue jobEntry, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO Queue
         (QueueName, JobId, Priority, DequeuedAt, isDequeued, IsMisfireRecovery)
@@ -31,14 +40,20 @@ internal sealed class QueueRepository : IQueueRepository
             jobEntry.DequeuedAt,
             jobEntry.isDequeued,
             jobEntry.IsMisfireRecovery
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await _connection.ExecuteScalarAsync<long>(command);
+        return connection.ExecuteScalarAsync<long>(command);
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<Queue?> GetQueueEntry(long id, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM Queue WHERE Id = @Id;";
 
@@ -49,7 +64,7 @@ internal sealed class QueueRepository : IQueueRepository
 
     public async Task<List<Queue>> GetAllQueueEntries(CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM Queue;";
 
@@ -60,7 +75,7 @@ internal sealed class QueueRepository : IQueueRepository
 
     public async Task<bool> ExistsAny(CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT EXISTS (SELECT 1 FROM Queue)";
 
@@ -68,20 +83,26 @@ internal sealed class QueueRepository : IQueueRepository
         return await _connection.ExecuteScalarAsync<bool>(command);
     }
 
-    public async Task<bool> RemoveAsync(long id, CancellationToken cancellationToken)
+    public Task<bool> RemoveAsync(long id, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => RemoveCoreAsync(connection, null, id, cancellationToken), cancellationToken);
+    }
 
+    public Task<bool> RemoveAsync(IUnitOfWork unitOfWork, long id, CancellationToken cancellationToken)
+    {
+        return RemoveCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, cancellationToken);
+    }
+
+    private static async Task<bool> RemoveCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, long id, CancellationToken cancellationToken)
+    {
         const string sql = "DELETE FROM Queue WHERE Id = @Id;";
-
-        var command = new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken);
-        var rows = await _connection.ExecuteAsync(command);
-        return rows > 0;
+        var command = new CommandDefinition(sql, new { Id = id }, transaction: transaction, cancellationToken: cancellationToken);
+        return await connection.ExecuteAsync(command) > 0;
     }
 
     public async Task<int> Update(Queue queueEntry, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
         UPDATE Queue
@@ -110,7 +131,7 @@ internal sealed class QueueRepository : IQueueRepository
 
     public async Task<Queue?> Dequeue(string queueName, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         using var transaction = _connection.BeginTransaction();
 
@@ -148,7 +169,7 @@ internal sealed class QueueRepository : IQueueRepository
 
     public async Task<Queue?> GetByJob(long id, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)_connectionFactory.CreateConnection();
+        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM Queue WHERE JobId = @JobId;";
 

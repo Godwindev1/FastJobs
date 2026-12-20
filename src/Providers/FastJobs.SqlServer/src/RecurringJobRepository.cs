@@ -1,6 +1,7 @@
 using Dapper;
 using FastJobs;
 using Microsoft.Data.SqlClient;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -13,10 +14,18 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<long> InsertAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    public Task<long> InsertAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, recurringJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    {
+        return InsertCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, recurringJob, cancellationToken);
+    }
+
+    private static Task<long> InsertCoreAsync(SqlConnection connection, DbTransaction? transaction, RecurringJob recurringJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO RecurringJobs
             (JobId, NextScheduledID, CronExpression, StartTime, IntervalTicks, NextScheduledTime, IsConcurrent, isCron, ExecutingInstances, ExecutedInstances, AfterActionExecutionMode)
@@ -38,14 +47,20 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
             recurringJob.ExecutingInstances,
             recurringJob.ExecutedInstances,
             recurringJob.AfterActionExecutionMode
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await connection.ExecuteScalarAsync<long>(command);
+        return connection.ExecuteScalarAsync<long>(command);
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<SqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<RecurringJob?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM RecurringJobs WHERE Id = @Id;";
 
@@ -58,7 +73,7 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
 
     public async Task<RecurringJob?> GetByJob(Job job, CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM RecurringJobs WHERE JobId = @JobId;";
 
@@ -72,7 +87,7 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
 
     public async Task<IEnumerable<RecurringJob>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "SELECT * FROM RecurringJobs ORDER BY Id ASC;";
 
@@ -84,7 +99,7 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
 
     public async Task<IEnumerable<RecurringJob>> GetOrphanedRecurringJobsAsync(CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         string sql = $@"
         SELECT r.* FROM RecurringJobs r
@@ -102,7 +117,7 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
 
     public async Task<IEnumerable<RecurringJob>> GetDueAsync(CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT * FROM RecurringJobs
@@ -119,7 +134,7 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
 
     public async Task<RecurringJob?> GetNextScheduledRecurringJob(CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = @"
             SELECT TOP 1 * FROM RecurringJobs
@@ -134,10 +149,18 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
         return row is null ? null : MapToDomain(row);
     }
 
-    public async Task<int> UpdateByIdAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    public Task<int> UpdateByIdAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        return WithConnectionAsync(connection => UpdateByIdCoreAsync(connection, null, recurringJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    {
+        return UpdateByIdCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, recurringJob, cancellationToken);
+    }
+
+    private static Task<int> UpdateByIdCoreAsync(SqlConnection connection, DbTransaction? transaction, RecurringJob recurringJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         UPDATE RecurringJobs
         SET
@@ -168,15 +191,15 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
             recurringJob.ExecutingInstances,
             recurringJob.ExecutedInstances,
             recurringJob.AfterActionExecutionMode
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await connection.ExecuteAsync(command);
+        return connection.ExecuteAsync(command);
     }
 
     
     public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken = default)
     {
-        using SqlConnection connection = (SqlConnection)_connectionFactory.CreateConnection();
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
 
         const string sql = "DELETE FROM RecurringJobs WHERE Id = @Id;";
 

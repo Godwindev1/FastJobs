@@ -18,13 +18,17 @@ internal class QueueProcessor
     private readonly IJobRepository _JobRepository;
     private readonly LockProvider _lockProvider;
     private readonly StateHelpers _stateHelpers;
+    private readonly IUnitOfWorkFactory _unitOfWorkFactory;
+    private ILogger<QueueProcessor> _logger;
 
-    public QueueProcessor(IQueueRepository queueRepository, IJobRepository jobRepository, IStateHistoryRepository stateRepo, LockProvider lockProvider)
+    public QueueProcessor(IQueueRepository queueRepository, IJobRepository jobRepository, IStateHistoryRepository stateRepo, IUnitOfWorkFactory unitOfWorkFactory, LockProvider lockProvider, ILogger<QueueProcessor> logger)
     {
         _queueRepo = queueRepository;
         _JobRepository = jobRepository;
         _lockProvider = lockProvider;
-        _stateHelpers = new StateHelpers(jobRepository, stateRepo);
+        _unitOfWorkFactory = unitOfWorkFactory;
+        _stateHelpers = new StateHelpers(jobRepository, stateRepo, unitOfWorkFactory);
+        _logger = logger;
     }
 
     private Task<SessionDatabaseLock?> LockQueueItem(string QueueEntryID, string JobID, CancellationToken cancellationToken)
@@ -73,27 +77,46 @@ internal class QueueProcessor
 
     public async Task<Tuple<Queue, SessionDatabaseLock>?> DequeueAsync(string QueueName, CancellationToken cancellationToken)
     {
-        Queue? Entry  = await _queueRepo.Dequeue(QueueName, cancellationToken);
+        Queue? Entry = await _queueRepo.Dequeue(QueueName, cancellationToken);
 
-        if(Entry != null)
+        if (Entry != null)
         {
-            SessionDatabaseLock CurrentWorkerHeldLock =  await LockQueueItem(Entry.Id.ToString(), Entry.JobId.ToString(), cancellationToken) ; 
-            var Job = await _JobRepository.GetByIdAsync(Entry.JobId, cancellationToken);
-            
-            // Update job state with atomic state history creation and rollback support
-            await _stateHelpers.UpdateJobStateAsync(
-                Job.Id ?? 0,
-                QueueStateTypes.Dequeued,
-                $"Job #{Job.Id} of Type {Job.MethodDeclaringTypeName} Has Been  Dequeued",
-                data: "",
-                cancellationToken);
+            SessionDatabaseLock CurrentWorkerHeldLock = await LockQueueItem(Entry.Id.ToString(), Entry.JobId.ToString(), cancellationToken);
 
-            //Set Dequeed Item Visibility Hide To true;
-            Entry.isDequeued = true;
-            await _queueRepo.Update(Entry, cancellationToken);
+            try
+            {
+                var Job = await _JobRepository.GetByIdAsync(Entry.JobId, cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        $"Job {Entry.JobId} referenced by queue entry {Entry.Id} was not found.");
 
-            return new Tuple<Queue, SessionDatabaseLock>( Entry, CurrentWorkerHeldLock );
-        
+                var JobId = Job.Id
+                    ?? throw new InvalidOperationException(
+                        $"Job referenced by queue entry {Entry.Id} has no Id.");
+
+                await _stateHelpers.UpdateJobStateAsync(
+                    JobId,
+                    QueueStateTypes.Dequeued,
+                    $"Job #{JobId} of Type {Job.MethodDeclaringTypeName} Has Been Dequeued",
+                    data: "",
+                    cancellationToken);
+
+                Entry.isDequeued = true;
+                await _queueRepo.Update(Entry, cancellationToken);
+
+                return new Tuple<Queue, SessionDatabaseLock>(Entry, CurrentWorkerHeldLock);
+            }
+            catch
+            {
+                try
+                {
+                    await CurrentWorkerHeldLock.DisposeAsync();
+                }
+                catch (Exception ReleaseEx)
+                {
+                    _logger.LogError(ReleaseEx, "Failed to release lock for queue entry {QueueId} after a dequeue failure.", Entry.Id);
+                }
+                throw;
+            }
         }
 
         return null;
@@ -116,8 +139,7 @@ internal class QueueProcessor
         }
         finally
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
                         
     }
@@ -139,8 +161,7 @@ internal class QueueProcessor
         }
         finally
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
     }
 
@@ -163,8 +184,7 @@ internal class QueueProcessor
         }
         finally
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
             
     }
@@ -178,8 +198,6 @@ internal class QueueProcessor
             
             if (Job == null)
             {
-                await QueueLock.ReleaseLockAsync();
-                QueueLock.Dispose();
                 return;
             }
 
@@ -189,11 +207,7 @@ internal class QueueProcessor
                 return;
             }
 
-            //Remove it Frome The Queue
-            await _queueRepo.RemoveAsync(JobQueueEntry.Id);   
-
             FastJobsOptions Options = Scope.Resolve<FastJobsOptions>();
-            var StateRepo = Scope.Resolve<IStateHistoryRepository>();
             var ScehduledJobRepository = Scope.Resolve<IScheduledJobRepository>();
 
             var TimeSpan = Math.Min(Options.MaxJobRetryDelay.TotalSeconds, 
@@ -202,25 +216,29 @@ internal class QueueProcessor
             
             Scope.Resolve<ILogger<QueueProcessor>>().LogInformation("TImespan For Backoff {Time}", TimeSpan);
 
-            await JobRetryScheduler.RescheduleAsync(
-                job: Job,
-                scheduledTime: DateTimeOffset.UtcNow.AddSeconds(TimeSpan),
-                jobRepository: _JobRepository,
-                stateHistoryRepository: StateRepo,
-                scheduledJobRepository: ScehduledJobRepository,
-                processingServer: Scope.Resolve<ProcessingServer>()
-            ); 
+            var processingServer = Scope.Resolve<ProcessingServer>();
+            await using (var unitOfWork = await _unitOfWorkFactory.BeginAsync())
+            {
+                var removed = await _queueRepo.RemoveAsync(unitOfWork, JobQueueEntry.Id);
+                if (!removed)
+                    throw new InvalidOperationException($"Queue entry {JobQueueEntry.Id} could not be removed for retry.");
 
-             await QueueLock.ReleaseLockAsync();
-             QueueLock.Dispose();
-            
+                await JobRetryScheduler.RescheduleAsync(
+                    unitOfWork: unitOfWork,
+                    job: Job,
+                    scheduledTime: DateTimeOffset.UtcNow.AddSeconds(TimeSpan),
+                    jobRepository: _JobRepository,
+                    stateHelpers: _stateHelpers,
+                    scheduledJobRepository: ScehduledJobRepository);
+                await unitOfWork.CommitAsync();
+            }
 
-            
+            processingServer.NotifyScheduledJobAdded();
+
         }
         finally 
         {
-            await QueueLock.ReleaseLockAsync();
-            QueueLock.Dispose();
+            await QueueLock.DisposeAsync();
         }
 
        
