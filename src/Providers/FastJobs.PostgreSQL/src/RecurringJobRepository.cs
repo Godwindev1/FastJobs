@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -12,10 +13,18 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<long> InsertAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    public Task<long> InsertAsync(RecurringJob recurringJob, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, recurringJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, RecurringJob recurringJob, CancellationToken cancellationToken = default)
+    {
+        return InsertCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, recurringJob, cancellationToken);
+    }
+
+    private static Task<long> InsertCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, RecurringJob recurringJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO RecurringJobs
             (JobId, NextScheduledID, CronExpression, StartTime, IntervalTicks, NextScheduledTime, IsConcurrent, isCron, ExecutingInstances, ExecutedInstances, AfterActionExecutionMode)
@@ -36,9 +45,15 @@ internal sealed class RecurringJobRepository : IRecurringJobRepository
             recurringJob.ExecutingInstances,
             recurringJob.ExecutedInstances,
             recurringJob.AfterActionExecutionMode
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await connection.ExecuteScalarAsync<long>(command);
+        return connection.ExecuteScalarAsync<long>(command);
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<RecurringJob?> GetByIdAsync(long id, CancellationToken cancellationToken = default)

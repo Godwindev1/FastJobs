@@ -29,6 +29,7 @@ public class FastJobMSSQLDependencies : IDatabaseProviderDependencies
         services.AddScoped<IWorkerRepository, WorkerRepository>();
         services.AddScoped<IAfterActionRepository, AfterActionRepository>();
         services.AddScoped<DbConnectionFactory, SqlServerDbCinnectionFactory>();
+        services.AddScoped<IUnitOfWorkFactory, UnitOfWorkFactory>();
         services.AddScoped<LockProvider, MSSQLLockProvider>();
         
         RegisterDbBootstrappers(services);

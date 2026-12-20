@@ -2,6 +2,7 @@ namespace FastJobs.Persistence;
 public interface IQueueRepository
 {
     Task<long> EnqueueAsync(Queue jobEntry, CancellationToken cancellationToken = default);
+    Task<long> EnqueueAsync(IUnitOfWork unitOfWork, Queue jobEntry, CancellationToken cancellationToken = default);
     Task<Queue?> GetQueueEntry(long id, CancellationToken cancellationToken = default);
     Task<Queue?> GetByJob(long id, CancellationToken cancellationToken = default);
 

@@ -8,10 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FastJobs.Core" Version="1.0.1" />
-    <PackageReference Include="FastJobs.MariaDB" Version="1.0.1" />
-    <PackageReference Include="FastJobs.PostgreSQL" Version="1.0.1" />
-    <PackageReference Include="FastJobs.SqlServer" Version="1.0.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.13" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.13" />
     <PackageReference Include="NBomber" Version="6.7.1" />
@@ -20,6 +16,13 @@
     <PackageReference Include="SkiaSharp" Version="4.153.1" />
     <PackageReference Include="Testcontainers.MariaDb" Version="4.16.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.16.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\FastJobs.Core\FastJobs.csproj" />
+    <ProjectReference Include="..\..\..\src\Providers\FastJobs.MariaDB\FastJobs.MariaDB.csproj" />
+    <ProjectReference Include="..\..\..\src\Providers\FastJobs.PostgreSQL\FastJobs.PostgreSQL.csproj" />
+    <ProjectReference Include="..\..\..\src\Providers\FastJobs.SqlServer\FastJobs.SqlServer.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

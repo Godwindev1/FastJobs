@@ -28,6 +28,7 @@ public partial class Worker
             Scopemanager.Resolve<IQueueRepository>(),
             Scopemanager.Resolve<IJobRepository>(),
             Scopemanager.Resolve<IStateHistoryRepository>(),
+            Scopemanager.Resolve<IUnitOfWorkFactory>(),
             Scopemanager.Resolve<LockProvider>(), 
             Scopemanager.Resolve<ILogger<QueueProcessor>>()
         );
@@ -138,7 +139,10 @@ public partial class Worker
 
                     try
                     {
-                        StateHelpers StateHelper = new StateHelpers(JobRepo, Scope.Resolve<IStateHistoryRepository>());
+                        StateHelpers StateHelper = new StateHelpers(
+                            JobRepo,
+                            Scope.Resolve<IStateHistoryRepository>(),
+                            Scope.Resolve<IUnitOfWorkFactory>());
                         await StateHelper.UpdateJobStateAsync(job.Id ?? 0, QueueStateTypes.Processing, $"Job #{job.Id} of Type {job.MethodDeclaringTypeName} Has Begun Processing", "", jobCts.Token);
 
                         await ResolvedJob.ExecuteAsync(jobCts.Token);

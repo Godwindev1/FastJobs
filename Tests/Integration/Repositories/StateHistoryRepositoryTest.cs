@@ -61,6 +61,31 @@ public abstract  class StateHistoryRepositoryTest<TFixture>  where TFixture : Fa
         Assert.True(timestamps!.EnqueuedAt is not null || timestamps.StartedAt is not null || timestamps.CompletedAt is not null);
     }
 
+    [Fact]
+    public async Task StateHelpers_CommitStateAndJobUpdateTogether()
+    {
+        var jobId = await InsertJobAsync();
+        using var scope = _fixture.Host.Services.CreateScope();
+        var jobRepository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var stateRepository = scope.ServiceProvider.GetRequiredService<IStateHistoryRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        var stateHelpers = new StateHelpers(jobRepository, stateRepository, unitOfWorkFactory);
+
+        var stateId = await stateHelpers.UpdateJobStateAsync(
+            jobId,
+            QueueStateTypes.Processing,
+            "started");
+
+        var updatedJob = await jobRepository.GetByIdAsync(jobId);
+        var state = await stateRepository.GetByIdAsync(stateId);
+
+        Assert.NotNull(updatedJob);
+        Assert.Equal(QueueStateTypes.Processing, updatedJob!.StateName);
+        Assert.Equal(stateId, updatedJob.stateID);
+        Assert.NotNull(state);
+        Assert.Equal(jobId, state!.JobID);
+    }
+
     private async Task<long> InsertJobAsync()
     {
         var job = CreateJob();

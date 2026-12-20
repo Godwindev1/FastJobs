@@ -33,6 +33,7 @@ public class FastJobMysqlDependencies : IDatabaseProviderDependencies
         services.AddScoped<IWorkerRepository, WorkerRepository>();
         services.AddScoped<IAfterActionRepository, AfterActionRepository>();
         services.AddScoped<DbConnectionFactory, MySqlDbConnectionFactory>();
+        services.AddScoped<IUnitOfWorkFactory, UnitOfWorkFactory>();
         services.AddScoped<LockProvider, MySqlLockProvider>();
 
         RegisterDbBootstrappers(services);

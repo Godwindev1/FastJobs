@@ -19,7 +19,10 @@ internal static class RecurringJobScheduling
         var jobRepository = scope.Resolve<IJobRepository>();
         var recurringJobRepository = scope.Resolve<IRecurringJobRepository>();
         var scheduledJobRepository = scope.Resolve<IScheduledJobRepository>();
-        var stateHelper = new StateHelpers(jobRepository, scope.Resolve<IStateHistoryRepository>());
+        var stateHelper = new StateHelpers(
+            jobRepository,
+            scope.Resolve<IStateHistoryRepository>(),
+            scope.Resolve<IUnitOfWorkFactory>());
         var Logger =  scope.Resolve<ILogger<RecurringSchedulingLogContainer>>();
 
         var job = await jobRepository.GetByIdAsync(recurringJob.JobId);

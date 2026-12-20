@@ -54,7 +54,9 @@ public class EnqueueOptions<TJob> where TJob : class, IBackGroundJob
         var queueRepository         = scope.Resolve<IQueueRepository>();
         var afterActionRepository   = scope.Resolve<IAfterActionRepository>();
 
-        var jobId = await jobRepository.InsertAsync(_job, cancellationToken);
+        await using var unitOfWork = await scope.Resolve<IUnitOfWorkFactory>().BeginAsync(cancellationToken);
+
+        var jobId = await jobRepository.InsertAsync(unitOfWork, _job, cancellationToken);
 
         var state = new State
         {
@@ -65,12 +67,12 @@ public class EnqueueOptions<TJob> where TJob : class, IBackGroundJob
             CreatedAt = DateTimeOffset.UtcNow
         };
 
-        var stateId = await stateHistoryRepository.InsertAsync(state, cancellationToken);
+        var stateId = await stateHistoryRepository.InsertAsync(unitOfWork, state, cancellationToken);
 
-        await jobRepository.UpdateByIdAsync(jobId, "stateID = @stateID, StateName = @StateName, ScheduledRunAt = @ScheduledRunAt",
+        await jobRepository.UpdateByIdAsync(unitOfWork, jobId, "stateID = @stateID, StateName = @StateName, ScheduledRunAt = @ScheduledRunAt",
             new Job { stateID = stateId, StateName = QueueStateTypes.Enqueued, ScheduledRunAt = DateTimeOffset.UtcNow }, cancellationToken);
 
-        await queueRepository.EnqueueAsync(new Queue
+        await queueRepository.EnqueueAsync(unitOfWork, new Queue
         {
             JobId      = jobId,
             QueueName  = FastJobConstants.DefaultQueue,
@@ -78,11 +80,13 @@ public class EnqueueOptions<TJob> where TJob : class, IBackGroundJob
             DequeuedAt = DateTimeOffset.UtcNow
         }, cancellationToken);
 
-        await BuildAfterActionChainAsync(jobId, afterActionRepository, jobRepository, cancellationToken);
+        await BuildAfterActionChainAsync(unitOfWork, jobId, afterActionRepository, jobRepository, cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
     }
 
 
     private async Task BuildAfterActionChainAsync(
+        IUnitOfWork unitOfWork,
         long jobId,
         IAfterActionRepository afterActionRepository,
         IJobRepository jobRepository,
@@ -98,12 +102,13 @@ public class EnqueueOptions<TJob> where TJob : class, IBackGroundJob
             _afterActionConfigs[i](builder);
 
             var model = builder.Build(jobId, chainNo: i, lastActionId: lastInsertedId);
-            var insertedId = await afterActionRepository.InsertAsync(model, cancellationToken);
+            var insertedId = await afterActionRepository.InsertAsync(unitOfWork, model, cancellationToken);
 
             // Link the previous action's NextActionId to this one
             if (lastInsertedId != 0)
             {
                 await afterActionRepository.UpdateByIdAsync(
+                    unitOfWork,
                     lastInsertedId,
                     "NextActionId = @NextActionId",
                     new AfterActionModel { NextActionID = insertedId },
@@ -113,7 +118,7 @@ public class EnqueueOptions<TJob> where TJob : class, IBackGroundJob
             if(i == 0)
             {
                 //Update Job With First ID
-                await jobRepository.UpdateByIdAsync(jobId, "AfterActionId = @AfterActionId",
+                await jobRepository.UpdateByIdAsync(unitOfWork, jobId, "AfterActionId = @AfterActionId",
                 new Job { AfterActionId = insertedId }, cancellationToken);
             }
 

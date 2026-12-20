@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -19,10 +20,18 @@ internal sealed class AfterActionRepository : IAfterActionRepository
     /// <summary>
     /// Inserts a new AfterAction and returns its generated Id.
     /// </summary>
-    public async Task<long> InsertAsync(AfterActionModel action, CancellationToken cancellationToken = default)
+    public Task<long> InsertAsync(AfterActionModel action, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, action, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, AfterActionModel action, CancellationToken cancellationToken = default)
+    {
+        return InsertCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, action, cancellationToken);
+    }
+
+    private static Task<long> InsertCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, AfterActionModel action, CancellationToken cancellationToken)
+    {
         const string sql = @"
             INSERT INTO AfterActions
                 (TypeName, JobId, NextActionId, LastActionId, ChainNo, Payload)
@@ -30,8 +39,8 @@ internal sealed class AfterActionRepository : IAfterActionRepository
                 (@TypeName, @JobId, @NextActionId, @LastActionId, @ChainNo, @Payload)
             RETURNING Id;";
 
-        return await connection.ExecuteScalarAsync<long>(
-            new CommandDefinition(sql, action, cancellationToken: cancellationToken));
+        return connection.ExecuteScalarAsync<long>(
+            new CommandDefinition(sql, action, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     public async Task<AfterActionModel?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
@@ -77,10 +86,18 @@ internal sealed class AfterActionRepository : IAfterActionRepository
     /// <summary>
     /// Full record update for a given AfterAction.
     /// </summary>
-    public async Task<int> UpdateByIdAsync(AfterActionModel action, CancellationToken cancellationToken = default)
+    public Task<int> UpdateByIdAsync(AfterActionModel action, CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => UpdateCoreAsync(connection, null, action, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, AfterActionModel action, CancellationToken cancellationToken = default)
+    {
+        return UpdateCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, action, cancellationToken);
+    }
+
+    private static Task<int> UpdateCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, AfterActionModel action, CancellationToken cancellationToken)
+    {
         const string sql = @"
             UPDATE AfterActions
             SET
@@ -92,28 +109,47 @@ internal sealed class AfterActionRepository : IAfterActionRepository
                 Payload      = @Payload
             WHERE Id = @Id;";
 
-        return await connection.ExecuteAsync(
-            new CommandDefinition(sql, action, cancellationToken: cancellationToken));
+        return connection.ExecuteAsync(
+            new CommandDefinition(sql, action, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     /// <summary>
     /// Partial update — pass only the SET clause fragment, e.g. "Retries = @Retries".
     /// </summary>
-    public async Task<int> UpdateByIdAsync(
+    public Task<int> UpdateByIdAsync(
         long id,
         string sqlValues,
         AfterActionModel action,
         CancellationToken cancellationToken = default)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => UpdatePartialCoreAsync(connection, null, id, sqlValues, action, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(
+        IUnitOfWork unitOfWork,
+        long id,
+        string sqlValues,
+        AfterActionModel action,
+        CancellationToken cancellationToken = default)
+    {
+        return UpdatePartialCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, sqlValues, action, cancellationToken);
+    }
+
+    private static Task<int> UpdatePartialCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, long id, string sqlValues, AfterActionModel action, CancellationToken cancellationToken)
+    {
         string sql = $@"
             UPDATE AfterActions
             SET {sqlValues}
             WHERE Id = {id};";
 
-        return await connection.ExecuteAsync(
-            new CommandDefinition(sql, action, cancellationToken: cancellationToken));
+        return connection.ExecuteAsync(
+            new CommandDefinition(sql, action, transaction: transaction, cancellationToken: cancellationToken));
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken = default)

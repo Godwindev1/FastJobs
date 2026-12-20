@@ -3,6 +3,7 @@ namespace FastJobs.Persistence;
 public interface IScheduledJobRepository
 {
     Task<long> InsertAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken = default);
+    Task<long> InsertAsync(IUnitOfWork unitOfWork, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken = default);
 
     Task<ScheduledJobInfo?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
 

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using Dapper;
 using FastJobs;
 using Microsoft.Data.SqlClient;
@@ -17,10 +18,18 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
     /// <summary>
     /// Inserts a new scheduled job into the ScheduledJobs table
     /// </summary>
-    public async Task<long> InsertAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    public Task<long> InsertAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
     {
-        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, scheduledJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    {
+        return InsertCoreAsync((SqlConnection)unitOfWork.Connection, unitOfWork.Transaction, scheduledJob, cancellationToken);
+    }
+
+    private static async Task<long> InsertCoreAsync(SqlConnection connection, DbTransaction? transaction, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO ScheduledJobs 
         (JobId, ScheduledTo)
@@ -33,10 +42,15 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
         {
             scheduledJob.JobId,
             scheduledJob.ScheduledTo
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        var id = await connection.ExecuteScalarAsync<long>(command);
-        return id;
+        return await connection.ExecuteScalarAsync<long>(command);
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<SqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using SqlConnection connection = (SqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     /// <summary>

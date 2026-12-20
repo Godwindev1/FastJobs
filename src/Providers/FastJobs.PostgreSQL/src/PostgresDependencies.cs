@@ -33,6 +33,7 @@ public class FastJobPostgresDependencies : IDatabaseProviderDependencies
         services.AddScoped<IWorkerRepository, WorkerRepository>();
         services.AddScoped<IAfterActionRepository, AfterActionRepository>();
         services.AddScoped<DbConnectionFactory, PostgresDbConnectionFactory>();
+        services.AddScoped<IUnitOfWorkFactory, UnitOfWorkFactory>();
         services.AddScoped<LockProvider, PostgresLockProvider>();
 
         RegisterDbBootstrappers(services);

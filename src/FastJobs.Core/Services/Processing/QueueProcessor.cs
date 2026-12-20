@@ -20,12 +20,12 @@ internal class QueueProcessor
     private readonly StateHelpers _stateHelpers;
     private ILogger<QueueProcessor> _logger;
 
-    public QueueProcessor(IQueueRepository queueRepository, IJobRepository jobRepository, IStateHistoryRepository stateRepo, LockProvider lockProvider, ILogger<QueueProcessor> logger)
+    public QueueProcessor(IQueueRepository queueRepository, IJobRepository jobRepository, IStateHistoryRepository stateRepo, IUnitOfWorkFactory unitOfWorkFactory, LockProvider lockProvider, ILogger<QueueProcessor> logger)
     {
         _queueRepo = queueRepository;
         _JobRepository = jobRepository;
         _lockProvider = lockProvider;
-        _stateHelpers = new StateHelpers(jobRepository, stateRepo);
+        _stateHelpers = new StateHelpers(jobRepository, stateRepo, unitOfWorkFactory);
         _logger = logger;
     }
 

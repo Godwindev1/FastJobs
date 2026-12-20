@@ -4,7 +4,6 @@ using NBomber.CSharp;
 
 public static class EnqueueScenarios
 {
-    // Placeholders: replace once targets are set
     const int Rate = 50;
     static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
     static readonly TimeSpan Duration = TimeSpan.FromSeconds(30);

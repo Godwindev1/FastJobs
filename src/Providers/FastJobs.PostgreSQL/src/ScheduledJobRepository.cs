@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -15,10 +16,18 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
     /// <summary>
     /// Inserts a new scheduled job into the ScheduledJobs table
     /// </summary>
-    public async Task<long> InsertAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    public Task<long> InsertAsync(ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, scheduledJob, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    {
+        return InsertCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, scheduledJob, cancellationToken);
+    }
+
+    private static Task<long> InsertCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, ScheduledJobInfo scheduledJob, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO ScheduledJobs
         (JobId, ScheduledTo)
@@ -30,9 +39,15 @@ internal sealed class ScheduledJobRepository : IScheduledJobRepository
         {
             scheduledJob.JobId,
             scheduledJob.ScheduledTo
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await connection.ExecuteScalarAsync<long>(command);
+        return connection.ExecuteScalarAsync<long>(command);
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<ScheduledJobInfo?> GetByIdAsync(long id, CancellationToken cancellationToken)

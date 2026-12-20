@@ -24,6 +24,42 @@ public abstract class JobRepositoryTest<TFixture> where TFixture : FastJobsHostF
     }
 
     [Fact]
+    public async Task JobRepository_UnitOfWorkUsesSharedConnectionAndRollsBackOnDispose()
+    {
+        using var scope = _fixture.Host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        long jobId;
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            jobId = await repository.InsertAsync(unitOfWork, CreateJob());
+
+            var insertedJob = await repository.GetByIdAsync(unitOfWork, jobId);
+            Assert.NotNull(insertedJob);
+        }
+
+        Assert.Null(await repository.GetByIdAsync(jobId));
+    }
+
+    [Fact]
+    public async Task JobRepository_UnitOfWorkCommitPersistsWrites()
+    {
+        using var scope = _fixture.Host.Services.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IJobRepository>();
+        var unitOfWorkFactory = scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        long jobId;
+
+        await using (var unitOfWork = await unitOfWorkFactory.BeginAsync())
+        {
+            jobId = await repository.InsertAsync(unitOfWork, CreateJob());
+            await unitOfWork.CommitAsync();
+        }
+
+        Assert.NotNull(await repository.GetByIdAsync(jobId));
+    }
+
+    [Fact]
     public async Task JobRepository_GetByID()
     {
         var job = CreateJob();

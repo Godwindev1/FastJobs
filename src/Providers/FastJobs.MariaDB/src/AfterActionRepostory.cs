@@ -1,5 +1,6 @@
 using Dapper;
 using MySqlConnector;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -19,10 +20,18 @@ internal sealed class AfterActionRepository : IAfterActionRepository
     /// <summary>
     /// Inserts a new AfterAction and returns its generated Id.
     /// </summary>
-    public async Task<long> InsertAsync(AfterActionModel action, CancellationToken cancellationToken = default)
+    public Task<long> InsertAsync(AfterActionModel action, CancellationToken cancellationToken = default)
     {
-        using MySqlConnection connection = (MySqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => InsertCoreAsync(connection, null, action, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> InsertAsync(IUnitOfWork unitOfWork, AfterActionModel action, CancellationToken cancellationToken = default)
+    {
+        return InsertCoreAsync((MySqlConnection)unitOfWork.Connection, unitOfWork.Transaction, action, cancellationToken);
+    }
+
+    private static Task<long> InsertCoreAsync(MySqlConnection connection, DbTransaction? transaction, AfterActionModel action, CancellationToken cancellationToken)
+    {
         const string sql = @"
             INSERT INTO AfterActions
                 (TypeName, JobId, NextActionId, LastActionId, ChainNo, Payload)
@@ -31,8 +40,8 @@ internal sealed class AfterActionRepository : IAfterActionRepository
 
             SELECT LAST_INSERT_ID();";
 
-        return await connection.ExecuteScalarAsync<long>(
-            new CommandDefinition(sql, action, cancellationToken: cancellationToken));
+        return connection.ExecuteScalarAsync<long>(
+            new CommandDefinition(sql, action, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     public async Task<AfterActionModel?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
@@ -78,10 +87,18 @@ internal sealed class AfterActionRepository : IAfterActionRepository
     /// <summary>
     /// Full record update for a given AfterAction.
     /// </summary>
-    public async Task<int> UpdateByIdAsync(AfterActionModel action, CancellationToken cancellationToken = default)
+    public Task<int> UpdateByIdAsync(AfterActionModel action, CancellationToken cancellationToken = default)
     {
-        using MySqlConnection connection = (MySqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => UpdateCoreAsync(connection, null, action, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(IUnitOfWork unitOfWork, AfterActionModel action, CancellationToken cancellationToken = default)
+    {
+        return UpdateCoreAsync((MySqlConnection)unitOfWork.Connection, unitOfWork.Transaction, action, cancellationToken);
+    }
+
+    private static Task<int> UpdateCoreAsync(MySqlConnection connection, DbTransaction? transaction, AfterActionModel action, CancellationToken cancellationToken)
+    {
         const string sql = @"
             UPDATE AfterActions
             SET
@@ -93,28 +110,47 @@ internal sealed class AfterActionRepository : IAfterActionRepository
                 Payload      = @Payload
             WHERE Id = @Id;";
 
-        return await connection.ExecuteAsync(
-            new CommandDefinition(sql, action, cancellationToken: cancellationToken));
+        return connection.ExecuteAsync(
+            new CommandDefinition(sql, action, transaction: transaction, cancellationToken: cancellationToken));
     }
 
     /// <summary>
     /// Partial update — pass only the SET clause fragment, e.g. "Retries = @Retries".
     /// </summary>
-    public async Task<int> UpdateByIdAsync(
+    public Task<int> UpdateByIdAsync(
         long id,
         string sqlValues,
         AfterActionModel action,
         CancellationToken cancellationToken = default)
     {
-        using MySqlConnection connection = (MySqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => UpdatePartialCoreAsync(connection, null, id, sqlValues, action, cancellationToken), cancellationToken);
+    }
 
+    public Task<int> UpdateByIdAsync(
+        IUnitOfWork unitOfWork,
+        long id,
+        string sqlValues,
+        AfterActionModel action,
+        CancellationToken cancellationToken = default)
+    {
+        return UpdatePartialCoreAsync((MySqlConnection)unitOfWork.Connection, unitOfWork.Transaction, id, sqlValues, action, cancellationToken);
+    }
+
+    private static Task<int> UpdatePartialCoreAsync(MySqlConnection connection, DbTransaction? transaction, long id, string sqlValues, AfterActionModel action, CancellationToken cancellationToken)
+    {
         string sql = $@"
             UPDATE AfterActions
             SET {sqlValues}
             WHERE Id = {id};";
 
-        return await connection.ExecuteAsync(
-            new CommandDefinition(sql, action, cancellationToken: cancellationToken));
+        return connection.ExecuteAsync(
+            new CommandDefinition(sql, action, transaction: transaction, cancellationToken: cancellationToken));
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<MySqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using MySqlConnection connection = (MySqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<int> DeleteByIdAsync(long id, CancellationToken cancellationToken = default)

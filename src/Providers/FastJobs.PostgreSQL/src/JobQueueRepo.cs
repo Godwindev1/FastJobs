@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using System.Data.Common;
 
 namespace FastJobs.Persistence;
 
@@ -12,10 +13,18 @@ internal sealed class QueueRepository : IQueueRepository
         _connectionFactory = connectionFactory;
     }
 
-    public async Task<long> EnqueueAsync(Queue jobEntry, CancellationToken cancellationToken)
+    public Task<long> EnqueueAsync(Queue jobEntry, CancellationToken cancellationToken)
     {
-        using NpgsqlConnection _connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync();
+        return WithConnectionAsync(connection => EnqueueCoreAsync(connection, null, jobEntry, cancellationToken), cancellationToken);
+    }
 
+    public Task<long> EnqueueAsync(IUnitOfWork unitOfWork, Queue jobEntry, CancellationToken cancellationToken)
+    {
+        return EnqueueCoreAsync((NpgsqlConnection)unitOfWork.Connection, unitOfWork.Transaction, jobEntry, cancellationToken);
+    }
+
+    private static Task<long> EnqueueCoreAsync(NpgsqlConnection connection, DbTransaction? transaction, Queue jobEntry, CancellationToken cancellationToken)
+    {
         const string sql = @"
         INSERT INTO Queue
         (QueueName, JobId, Priority, DequeuedAt, isDequeued, IsMisfireRecovery)
@@ -31,9 +40,15 @@ internal sealed class QueueRepository : IQueueRepository
             jobEntry.DequeuedAt,
             jobEntry.isDequeued,
             jobEntry.IsMisfireRecovery
-        }, cancellationToken: cancellationToken);
+        }, transaction: transaction, cancellationToken: cancellationToken);
 
-        return await _connection.ExecuteScalarAsync<long>(command);
+        return connection.ExecuteScalarAsync<long>(command);
+    }
+
+    private async Task<T> WithConnectionAsync<T>(Func<NpgsqlConnection, Task<T>> operation, CancellationToken cancellationToken)
+    {
+        using NpgsqlConnection connection = (NpgsqlConnection)await _connectionFactory.CreateConnectionAsync(cancellationToken);
+        return await operation(connection);
     }
 
     public async Task<Queue?> GetQueueEntry(long id, CancellationToken cancellationToken)
