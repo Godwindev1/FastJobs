@@ -22,21 +22,21 @@ Fire-and-forget, delayed and recurring jobs with database-backed persistence and
 Add the core package and **one** persistence provider:
 
 ```bash
-dotnet add package FastJobs.core
-dotnet add package FastJobs.PostgreSQL   # or FastJobs.SqlServer / FastJobs.MariaDB
-dotnet add package FastJobs.Dashboard    # optional
+dotnet add package FastJobs.Core --version 1.0.2
+dotnet add package FastJobs.PostgreSQL --version 1.0.2   # or FastJobs.SqlServer / FastJobs.MariaDB
+dotnet add package FastJobs.Dashboard --version 1.0.2   # optional
 ```
 
-| Package | Purpose |
-|---|---|
-| `FastJobs.core` | Core engine, required for all setups |
-| `FastJobs.Persistence` | Shared abstractions and models (pulled in by the providers) |
-| `FastJobs.MariaDB` | Provider for MariaDB / MySQL |
-| `FastJobs.SqlServer` | Provider for Microsoft SQL Server |
-| `FastJobs.PostgreSQL` | Provider for PostgreSQL |
-| `FastJobs.Dashboard` | Optional Razor class library dashboard |
+| Package | Version | Purpose |
+|---|---|---|
+| `FastJobs.Core` | 1.0.2 | Core engine, required for all setups |
+| `FastJobs.Persistence` | 1.0.2 | Shared abstractions and models (pulled in by the providers) |
+| `FastJobs.MariaDB` | 1.0.2 | Provider for MariaDB / MySQL |
+| `FastJobs.SqlServer` | 1.0.2 | Provider for Microsoft SQL Server |
+| `FastJobs.PostgreSQL` | 1.0.2 | Provider for PostgreSQL |
+| `FastJobs.Dashboard` | 1.0.2 | Optional Razor class library dashboard |
 
-Prefer Visual Studio? Use `Install-Package FastJobs` in the Package Manager Console.
+Prefer Visual Studio? Use `Install-Package FastJobs.Core -Version 1.0.2` in the Package Manager Console.
 
 ### 2. Register the services
 
