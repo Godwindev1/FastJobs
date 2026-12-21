@@ -18,7 +18,7 @@
    <PropertyGroup>
    
     <PackageId>FastJobs.MariaDB</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.0.2</Version>
     <Authors>Godwin Oluowho</Authors>
     <Description>MariaDB provider for FastJobs.</Description>
     <RepositoryUrl>https://github.com/Godwindev1/FastJobs</RepositoryUrl>

@@ -18,7 +18,7 @@
    <PropertyGroup>
    
     <PackageId>FastJobs.Persistence</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.0.2</Version>
     <Authors>Godwin Oluowho</Authors>
     <Description>persistence data layer contract for FastJobs Storage Providers e.g MYSQL.</Description>
     <RepositoryUrl>https://github.com/Godwindev1/FastJobs</RepositoryUrl>
